@@ -34,8 +34,73 @@ function eventStart(e){return e.start.date?new Date(e.start.date+"T00:00:00"):ne
 function eventEnd(e){return e.end?.date?new Date(e.end.date+"T00:00:00"):new Date(e.end?.dateTime||e.start.dateTime)}
 function eventsForDay(d){const start=new Date(d.getFullYear(),d.getMonth(),d.getDate()),end=shiftDate(start,1);return calendarEvents.filter(e=>e.start && eventStart(e)<end && (eventEnd(e)>start || (eventStart(e)>=start && eventStart(e)<end))).sort((a,b)=>Number(!a.start.date)-Number(!b.start.date)||eventStart(a)-eventStart(b))}
 function eventTime(e){if(e.start.date)return "All day";return new Date(e.start.dateTime).toLocaleTimeString([],{hour:"numeric",minute:"2-digit"})}
+const EVENT_COLORS={"1":"#7986cb","2":"#33b679","3":"#8e24aa","4":"#e67c73","5":"#f6bf26","6":"#f4511e","7":"#039be5","8":"#616161","9":"#3f51b5","10":"#0b8043","11":"#d50000"};
+function colorStyle(e){const color=EVENT_COLORS[String(e.colorId||"")];return color?` style="--event-color:${color}"`:""}
+const CAT_KEY="myLifeHQ.calendarCategories.v1", CATEGORY_PROP="mlhq.category", TASK_PREFIX="mlhq.task.", MAX_TASKS=20, MAX_ATTACHMENTS=25;
+let originalReminderResource=null;
+let eventTasks=[], eventAttachments=[], eventReminders=[], originalAttachments=[], attachmentsDirty=false, driveToken=null, driveExpires=0, uploading=false;
+function eventPrivate(e){return e?.extendedProperties?.private||{}}
+function eventCategory(e){return String(eventPrivate(e)[CATEGORY_PROP]||"")}
+function readEventTasks(e){const props=eventPrivate(e),tasks=[];for(let i=0;i<MAX_TASKS;i++){try{const t=JSON.parse(props[TASK_PREFIX+i]||"null");if(t&&typeof t.title==="string")tasks.push({title:t.title,done:!!t.done})}catch{}}return tasks}
+function taskProperties(tasks,existing){const props={};for(let i=0;i<MAX_TASKS;i++){if(tasks[i])props[TASK_PREFIX+i]=JSON.stringify(tasks[i]);else if(eventPrivate(existing)[TASK_PREFIX+i]!=null)props[TASK_PREFIX+i]=null}return props}
+function savedCategories(){try{return JSON.parse(localStorage.getItem(CAT_KEY)||"[]").filter(x=>typeof x==="string")}catch{return []}}
+function refreshCategories(){const categories=[...new Set([...savedCategories(),...calendarEvents.map(eventCategory)].filter(Boolean))].sort((a,b)=>a.localeCompare(b));$("#categorySuggestions").innerHTML=categories.map(c=>`<option value="${safe(c)}"></option>`).join("");localStorage.setItem(CAT_KEY,JSON.stringify(categories))}
+function rememberCategory(category){if(!category)return;localStorage.setItem(CAT_KEY,JSON.stringify([...new Set([...savedCategories(),category])]))}
+function renderEventTasks(){$("#eventTaskList").innerHTML=eventTasks.map((t,i)=>`<div class="detail-row"><input type="checkbox" data-task-check="${i}" aria-label="Complete ${safe(t.title)}" ${t.done?"checked":""}><span class="${t.done?"checked-task":""}">${safe(t.title)}</span><button type="button" class="text-button" data-task-remove="${i}" aria-label="Remove subtask">Remove</button></div>`).join("");$("#addEventTask").disabled=eventTasks.length>=MAX_TASKS;$("#taskProgress").textContent=eventTasks.length?`${eventTasks.filter(t=>t.done).length} of ${eventTasks.length} completed`:""}
+function addEventTask(){const input=$("#eventTaskInput"),title=input.value.trim();if(!title||eventTasks.length>=MAX_TASKS)return;eventTasks.push({title:title.slice(0,120),done:false});input.value="";renderEventTasks()}
+function reminderMode(){return $("#eventReminderMode").value}
+function renderEventReminders(){const custom=reminderMode()==="custom";$("#customReminders").hidden=!custom;$("#eventReminderRows").innerHTML=(custom?eventReminders:[]).map((r,i)=>`<div class="detail-row reminder-row"><label class="sr-label">Method<select aria-label="Reminder method" data-reminder-method="${i}"><option value="popup" ${r.method==="popup"?"selected":""}>Notification</option><option value="email" ${r.method==="email"?"selected":""}>Email</option></select></label><label>Minutes before<input aria-label="Minutes before event" type="number" min="0" max="40320" step="1" data-reminder-minutes="${i}" value="${Number(r.minutes)}" ${custom?"required":""}></label><button type="button" class="text-button" data-reminder-remove="${i}">Remove</button></div>`).join("");$("#addReminderBtn").disabled=eventReminders.length>=5}
+function getReminderResource(){const mode=reminderMode();if(mode==="default")return {useDefault:true};if(mode==="none")return {useDefault:false,overrides:[]};if(!eventReminders.length)throw new Error("Add at least one reminder or choose No reminders.");for(const r of eventReminders){if(!Number.isInteger(r.minutes)||r.minutes<0||r.minutes>40320)throw new Error("Reminder time must be between 0 and 40320 minutes.");}return {useDefault:false,overrides:eventReminders.map(r=>({method:r.method,minutes:r.minutes}))}}
+function validAttachmentUrl(url){try{const u=new URL(url);return u.protocol==="https:"?u.href:""}catch{return ""}}
+function renderEventAttachments(){$("#eventAttachmentList").innerHTML=eventAttachments.map((a,i)=>`<div class="detail-row"><span>📎</span>${validAttachmentUrl(a.fileUrl)?`<a href="${safe(validAttachmentUrl(a.fileUrl))}" target="_blank" rel="noopener noreferrer">${safe(a.title||"Attachment")}</a>`:`<span>${safe(a.title||"Attachment")}</span>`}<button type="button" class="text-button" data-attachment-remove="${i}">Remove</button></div>`).join("");$("#uploadAttachmentBtn").disabled=uploading||eventAttachments.length>=MAX_ATTACHMENTS}
+function initEventDetails(event){
+ $("#eventCategory").value=eventCategory(event);refreshCategories();eventTasks=readEventTasks(event);renderEventTasks();
+ const reminders=event?.reminders;$("#eventReminderMode").value=reminders?.useDefault===false?(reminders.overrides?.length?"custom":"none"):"default";eventReminders=(reminders?.overrides||[]).map(r=>({method:r.method,minutes:r.minutes}));renderEventReminders();originalReminderResource=JSON.stringify(getReminderResource());
+ eventAttachments=(event?.attachments||[]).map(a=>({...a}));originalAttachments=eventAttachments.map(a=>a.fileUrl);attachmentsDirty=false;$("#attachmentStatus").textContent="";$("#eventAttachmentInput").value="";renderEventAttachments();
+}
+function requestDriveToken(){
+ if(driveToken&&driveExpires>Date.now())return Promise.resolve(driveToken);
+ return new Promise((resolve,reject)=>{
+ if(!window.google?.accounts?.oauth2){reject(new Error("Google sign-in is still loading."));return}
+ const c=window.google.accounts.oauth2.initTokenClient({client_id:CLIENT_ID,scope:"https://www.googleapis.com/auth/drive.file",include_granted_scopes:false,callback:r=>{if(r.error||!r.access_token||!String(r.scope||"").split(" ").includes("https://www.googleapis.com/auth/drive.file")){reject(new Error("Drive file access was not granted."));return}driveToken=r.access_token;driveExpires=Date.now()+Number(r.expires_in||3600)*1000-60000;resolve(driveToken)},error_callback:()=>reject(new Error("Google Drive sign-in was closed. Try again."))});
+ c.requestAccessToken({prompt:"select_account"});
+ });
+}
+async function uploadDriveFile(file,token){
+ const boundary="myLifeHQ"+crypto.randomUUID().replace(/-/g,"");
+ const body=new Blob([`--${boundary}\r\nContent-Type: application/json; charset=UTF-8\r\n\r\n`,JSON.stringify({name:file.name}),`\r\n--${boundary}\r\nContent-Type: ${file.type||"application/octet-stream"}\r\n\r\n`,file,`\r\n--${boundary}--\r\n`]);
+ const response=await fetch("https://www.googleapis.com/upload/drive/v3/files?uploadType=multipart&fields=id,name,mimeType,webViewLink",{method:"POST",headers:{Authorization:"Bearer "+token,"Content-Type":"multipart/related; boundary="+boundary},body});
+ const result=await response.json();if(!response.ok){if(response.status===401){driveToken=null;driveExpires=0}throw new Error(result.error?.message||"File upload failed.")}
+ if(!result.id)throw new Error("Drive returned no file ID.");
+ return {fileUrl:result.webViewLink||"https://drive.google.com/open?id="+encodeURIComponent(result.id),title:result.name||file.name,mimeType:result.mimeType||file.type||"application/octet-stream"};
+}
+async function uploadSelectedFiles(){
+ if(uploading||$("#saveEventBtn").disabled)return;
+ const files=Array.from($("#eventAttachmentInput").files||[]);if(!files.length){$("#attachmentStatus").textContent="Choose a file first.";return}
+ if(files.length+eventAttachments.length>MAX_ATTACHMENTS){$("#attachmentStatus").textContent="Google Calendar permits up to 25 attachments per event.";return}
+ if(files.some(f=>f.size>5*1024*1024)){ $("#attachmentStatus").textContent="Each file must be 5 MB or smaller.";return }
+ uploading=true;setEventBusy(true);renderEventAttachments();$("#attachmentStatus").textContent="Connecting to Google Drive…";
+ let uploaded=0;
+ try{const token=await requestDriveToken();for(const file of files){$("#attachmentStatus").textContent="Uploading "+file.name+"…";eventAttachments.push(await uploadDriveFile(file,token));attachmentsDirty=true;uploaded++;renderEventAttachments()}$("#eventAttachmentInput").value="";$("#attachmentStatus").textContent="Uploaded to Drive. Save the event to attach the file(s)."}
+ catch(err){$("#attachmentStatus").textContent=(uploaded?uploaded+" file(s) uploaded. ":"")+err.message;$("#eventAttachmentInput").value=""}
+ finally{uploading=false;setEventBusy(false);renderEventAttachments()}
+}
+function appendEventMetadata(resource,existing){
+ const category=$("#eventCategory").value.trim().slice(0,80),props=taskProperties(eventTasks,existing);
+ if(category)props[CATEGORY_PROP]=category;else if(eventCategory(existing))props[CATEGORY_PROP]=null;
+ if(Object.keys(props).length)resource.extendedProperties={private:props};
+ const reminders=getReminderResource();if(!existing||JSON.stringify(reminders)!==originalReminderResource)resource.reminders=reminders;
+}
+function attachmentPayload(a){return {fileUrl:a.fileUrl,...(a.title?{title:a.title}:{}),...(a.mimeType?{mimeType:a.mimeType}:{})}}
+async function mergeAttachments(existing){
+ if(!existing)return eventAttachments.map(attachmentPayload);
+ const current=(await window.gapi.client.calendar.events.get({calendarId:"primary",eventId:existing.id})).result.attachments||[];
+ const kept=new Set(eventAttachments.map(a=>a.fileUrl)),removed=new Set(originalAttachments.filter(url=>!kept.has(url)));
+ const latest=current.filter(a=>!removed.has(a.fileUrl)),urls=new Set(latest.map(a=>a.fileUrl));
+ return [...latest,...eventAttachments.filter(a=>!originalAttachments.includes(a.fileUrl)&&!urls.has(a.fileUrl))].map(attachmentPayload);
+}
 function canEdit(e){return !!e.id && !e.locked && (!e.eventType||e.eventType==="default") && (e.organizer?.self!==false||e.guestsCanModify===true)}
-function eventMarkup(e){return `<div class="agenda-event"><time>${safe(eventTime(e))}</time><div class="event-details"><strong>${safe(e.summary||"(No title)")}</strong>${e.location?`<small>${safe(e.location)}</small>`:""}${e.description?`<small>${safe(e.description)}</small>`:""}</div>${canEdit(e)?`<button type="button" class="text-button event-edit" data-edit-event="${safe(e.id)}" aria-label="Edit ${safe(e.summary||"event")}">Edit</button>`:""}</div>`}
+function eventMarkup(e){return `<div class="agenda-event colored-event"${colorStyle(e)}><time>${safe(eventTime(e))}</time><div class="event-details"><strong>${safe(e.summary||"(No title)")}</strong>${e.recurringEventId?'<small class="repeat-note">↻ Repeats</small>':""}${eventCategory(e)?`<small class="event-category">${safe(eventCategory(e))}</small>`:""}${readEventTasks(e).length?`<small>Checklist: ${readEventTasks(e).filter(t=>t.done).length}/${readEventTasks(e).length} complete</small>`:""}${e.attachments?.length?`<small>📎 ${e.attachments.length} attachment(s)</small>`:""}${e.location?`<small>${safe(e.location)}</small>`:""}${e.description?`<small>${safe(e.description)}</small>`:""}</div>${canEdit(e)?`<button type="button" class="text-button event-edit" data-edit-event="${safe(e.id)}" aria-label="Edit ${safe(e.summary||"event")}">Edit</button>`:""}</div>`}
 function monthAgenda(){
  const first=monthStart(calendarCursor),end=new Date(first.getFullYear(),first.getMonth()+1,1),today=new Date();today.setHours(0,0,0,0);
  const current=first<=today&&today<end, start=current&&!monthShowAll?today:first;
@@ -43,7 +108,7 @@ function monthAgenda(){
  for(let d=new Date(start);d<end;d=shiftDate(d,1)){const events=eventsForDay(d);if(!events.length)continue;count+=events.length;groups+=`<section class="agenda-day"><div class="agenda-day-heading"><strong>${d.toLocaleDateString(undefined,{weekday:"long",month:"short",day:"numeric"})}</strong></div><div class="agenda-events">${events.map(eventMarkup).join("")}</div></section>`}
  return `<div class="month-agenda"><div class="month-agenda-title"><h3>${current&&!monthShowAll?"Remaining events":"All events"} · ${first.toLocaleDateString(undefined,{month:"long"})}</h3>${current?`<button class="text-button" type="button" id="monthAgendaToggle">${monthShowAll?"Show remaining":"Show all month"}</button>`:""}</div>${count?groups:'<p class="calendar-empty-day">No events in this date range.</p>'}</div>`;
 }
-function renderMonth(){const first=monthStart(calendarCursor),gridStart=startOfWeek(first),today=dateKey(new Date()),selected=dateKey(selectedDate);let cells="";for(let i=0;i<42;i++){const d=shiftDate(gridStart,i),key=dateKey(d),ev=eventsForDay(d);cells+=`<button class="month-cell ${d.getMonth()!==calendarCursor.getMonth()?"outside":""} ${key===selected?"selected":""} ${key===today?"today":""}" data-select-date="${key}"><span class="cell-number">${d.getDate()}</span><span class="cell-events">${ev.slice(0,2).map(e=>`<span class="calendar-event-chip">${safe(e.summary||"(No title)")}</span>`).join("")}${ev.length>2?`<small>+${ev.length-2} more</small>`:""}</span></button>`}const agenda=eventsForDay(selectedDate);$("#calendarGrid").innerHTML=`<div class="calendar-weekdays">${["Sun","Mon","Tue","Wed","Thu","Fri","Sat"].map(x=>`<span>${x}</span>`).join("")}</div><div class="month-cells">${cells}</div><div class="selected-day-agenda"><div class="selected-agenda-heading"><strong>${selectedDate.toLocaleDateString(undefined,{weekday:"long",month:"long",day:"numeric"})}</strong><button class="text-button" id="addSelectedDayEvent">＋ Add event</button></div>${agenda.length?`<div class="agenda-events">${agenda.map(eventMarkup).join("")}</div>`:`<p class="calendar-empty-day">No events scheduled for this date.</p>`}</div>${monthAgenda()}`;$("#addSelectedDayEvent").addEventListener("click",()=>openEventDialog(selectedDate))}
+function renderMonth(){const first=monthStart(calendarCursor),gridStart=startOfWeek(first),today=dateKey(new Date()),selected=dateKey(selectedDate);let cells="";for(let i=0;i<42;i++){const d=shiftDate(gridStart,i),key=dateKey(d),ev=eventsForDay(d);cells+=`<button class="month-cell ${d.getMonth()!==calendarCursor.getMonth()?"outside":""} ${key===selected?"selected":""} ${key===today?"today":""}" data-select-date="${key}"><span class="cell-number">${d.getDate()}</span><span class="cell-events">${ev.slice(0,2).map(e=>`<span class="calendar-event-chip colored-chip"${colorStyle(e)}>${safe(e.summary||"(No title)")}</span>`).join("")}${ev.length>2?`<small>+${ev.length-2} more</small>`:""}</span></button>`}const agenda=eventsForDay(selectedDate);$("#calendarGrid").innerHTML=`<div class="calendar-weekdays">${["Sun","Mon","Tue","Wed","Thu","Fri","Sat"].map(x=>`<span>${x}</span>`).join("")}</div><div class="month-cells">${cells}</div><div class="selected-day-agenda"><div class="selected-agenda-heading"><strong>${selectedDate.toLocaleDateString(undefined,{weekday:"long",month:"long",day:"numeric"})}</strong><button class="text-button" id="addSelectedDayEvent">＋ Add event</button></div>${agenda.length?`<div class="agenda-events">${agenda.map(eventMarkup).join("")}</div>`:`<p class="calendar-empty-day">No events scheduled for this date.</p>`}</div>${monthAgenda()}`;$("#addSelectedDayEvent").addEventListener("click",()=>openEventDialog(selectedDate))}
 function renderAgenda(mode){const start=mode==="week"?startOfWeek(calendarCursor):new Date(calendarCursor.getFullYear(),calendarCursor.getMonth(),calendarCursor.getDate());const count=mode==="week"?7:1;let html="";for(let i=0;i<count;i++){const d=shiftDate(start,i),ev=eventsForDay(d);html+=`<section class="agenda-day ${dateKey(d)===dateKey(new Date())?"today":""}"><div class="agenda-day-heading"><strong>${d.toLocaleDateString(undefined,{weekday:"long",month:"short",day:"numeric"})}</strong><button class="text-button" data-add-date="${dateKey(d)}">＋ Add</button></div>${ev.length?`<div class="agenda-events">${ev.map(eventMarkup).join("")}</div>`:`<p class="calendar-empty-day">No events scheduled.</p>`}</section>`}$("#calendarGrid").innerHTML=`<div class="agenda-view">${html}</div>`;$$("[data-add-date]").forEach(b=>b.addEventListener("click",()=>openEventDialog(new Date(b.dataset.addDate+"T12:00:00"))))}
 function renderCalendar(){if(!accessToken)return;const title=$("#calendarRangeTitle");if(calendarMode==="month"){title.textContent=calendarCursor.toLocaleDateString(undefined,{month:"long",year:"numeric"});renderMonth()}else if(calendarMode==="week"){const s=startOfWeek(calendarCursor),e=shiftDate(s,6);title.textContent=`${s.toLocaleDateString(undefined,{month:"short",day:"numeric"})} – ${e.toLocaleDateString(undefined,{month:"short",day:"numeric",year:"numeric"})}`;renderAgenda("week")}else{title.textContent=calendarCursor.toLocaleDateString(undefined,{weekday:"long",month:"long",day:"numeric",year:"numeric"});renderAgenda("day")}}
 async function fetchCalendarEvents(){
@@ -57,12 +122,40 @@ async function fetchCalendarEvents(){
  else{start=new Date(calendarCursor.getFullYear(),calendarCursor.getMonth(),calendarCursor.getDate());end=shiftDate(start,1)}
  let pageToken,items=[];
  do{const response=await window.gapi.client.calendar.events.list({calendarId:"primary",timeMin:start.toISOString(),timeMax:end.toISOString(),maxResults:250,orderBy:"startTime",singleEvents:true,...(pageToken?{pageToken}:{})});if(request!==calendarRequest||accessToken!==token)return;items.push(...(response.result.items||[]));pageToken=response.result.nextPageToken}while(pageToken);
- calendarEvents=items;setCalendarStatus("Connected to Google Calendar.",true);renderCalendar();
+ calendarEvents=items;refreshCategories();setCalendarStatus("Connected to Google Calendar.",true);renderCalendar();
  }catch(err){if(request!==calendarRequest||accessToken!==token)return;const detail=googleErrorText(err);const unauthorized=Number(err?.status||err?.result?.error?.code)===401;if(unauthorized){accessToken=null;localStorage.removeItem(GOOGLE_SESSION_KEY);window.gapi.client.setToken(null)}grid.innerHTML=`<p class="calendar-error">${safe(detail)}. ${unauthorized?"Reconnect Google Calendar.":"Try refreshing your calendar."}</p>`;setCalendarStatus(`Calendar load failed: ${detail}`,!unauthorized)}
 }
 function syncTimeFields(){const allDay=$("#eventAllDay").checked;$("#eventTimeFields").hidden=allDay;$("#eventStart").required=!allDay;$("#eventEnd").required=!allDay}
 function localTime(value){const d=new Date(value);return String(d.getHours()).padStart(2,"0")+":"+String(d.getMinutes()).padStart(2,"0")}
 function formTimes(){return {date:$("#eventDate").value,endDate:$("#eventEndDate").value,allDay:$("#eventAllDay").checked,start:$("#eventStart").value,end:$("#eventEnd").value}}
+function syncRepeatFields(){
+ const repeating=$("#eventRepeat").value!=="none";
+ $("#repeatOptions").hidden=!repeating;
+ $("#repeatCountWrap").hidden=!repeating||$("#repeatEnd").value!=="count";
+ $("#eventRepeatCount").required=repeating&&$("#repeatEnd").value==="count";
+}
+function recurrenceRule(){
+ const freq=$("#eventRepeat").value;
+ const frequencies={daily:"DAILY",weekly:"WEEKLY",monthly:"MONTHLY",yearly:"YEARLY",weekdays:"WEEKLY",biweekly:"WEEKLY"};
+ if(!Object.hasOwn(frequencies,freq))return null;
+ let rule="RRULE:FREQ="+frequencies[freq];
+ if(freq==="biweekly")rule+=";INTERVAL=2";
+ if(freq==="weekdays")rule+=";BYDAY=MO,TU,WE,TH,FR";
+ if($("#repeatEnd").value==="count"){const count=Number($("#eventRepeatCount").value);if(!Number.isInteger(count)||count<2||count>999)throw new Error("Choose a repeat count between 2 and 999.");rule+=";COUNT="+count}
+ return rule;
+}
+function canDelete(event){return canEdit(event)&&event.organizer?.self!==false}
+function setEventBusy(busy){$("#saveEventBtn").disabled=busy;$("#closeEventDialog").disabled=busy;$("#deleteEventBtn").disabled=busy;$("#deleteSeriesBtn").disabled=busy}
+async function deleteEvent(series=false){
+ const event=editEvent;if(!accessToken||!event||!canDelete(event)||$("#saveEventBtn").disabled)return;
+ const target=series?event.recurringEventId:event.id;if(!target)return;
+ const detail=series?"Delete the entire repeating series (all past and future occurrences)":event.recurringEventId?"Delete only this occurrence":"Delete this event";
+ if(!confirm(detail+' of "'+(event.summary||"Untitled event")+'"? This removes it from Google Calendar.'+(event.attendees?.length?" Guests will be notified.":"")))return;
+ setEventBusy(true);const button=$(series?"#deleteSeriesBtn":"#deleteEventBtn");const old=button.textContent;button.textContent="Deleting…";
+ try{await window.gapi.client.calendar.events.delete({calendarId:"primary",eventId:target,sendUpdates:"all"});$("#eventDialog").close();editEvent=null;await fetchCalendarEvents()}
+ catch(err){alert("Could not delete the event: "+googleErrorText(err))}
+ finally{button.textContent=old;setEventBusy(false)}
+}
 function openEventDialog(date=selectedDate,event=null){
  if(!accessToken||event&&!canEdit(event))return;
  editEvent=event;$("#eventForm").reset();$("#eventDialogTitle").textContent=event?"Edit event":"New event";$("#saveEventBtn").textContent=event?"Save changes":"Save to Google Calendar";
@@ -72,9 +165,13 @@ function openEventDialog(date=selectedDate,event=null){
  $("#eventEndDate").value=event?(event.end.date?dateKey(shiftDate(new Date(event.end.date+"T12:00:00"),-1)):dateKey(new Date(event.end.dateTime))):dateKey(date);
  $("#eventAllDay").checked=!!event?.start.date;
  if(event?.start.dateTime){$("#eventStart").value=localTime(event.start.dateTime);$("#eventEnd").value=localTime(event.end.dateTime)}
- syncTimeFields();editSnapshot=formTimes();lastFormStart=editSnapshot.date;$("#eventDialog").showModal();
+ $("#eventRepeat").value="none";$("#repeatEnd").value="never";$("#eventRepeatCount").value="10";$("#repeatFieldset").hidden=!!event;syncRepeatFields();
+ $("#deleteEventBtn").hidden=!event||!canDelete(event);$("#deleteEventBtn").textContent=event?.recurringEventId?"Delete this occurrence":"Delete event";
+ $("#deleteSeriesBtn").hidden=!event?.recurringEventId||!canDelete(event);
+ $("#eventEditNote").textContent=event?.recurringEventId?"Edits apply to this occurrence only. To remove the entire series, use Delete entire series.":event?.attendees?.length?"This event has guests. Changes may affect their calendars.":"";
+ initEventDetails(event);syncTimeFields();editSnapshot=formTimes();lastFormStart=editSnapshot.date;$("#eventDialog").showModal();
 }
-$("#connectCalendarBtn").addEventListener("click",connectCalendar);$("#refreshCalendarBtn").addEventListener("click",()=>accessToken?fetchCalendarEvents():connectCalendar());$("#disconnectCalendarBtn").addEventListener("click",()=>{if(accessToken&&window.google?.accounts?.oauth2)window.google.accounts.oauth2.revoke(accessToken,()=>{});accessToken=null;calendarRequest++;localStorage.removeItem(GOOGLE_SESSION_KEY);if(window.gapi?.client)window.gapi.client.setToken(null);calendarEvents=[];$("#calendarGrid").innerHTML='<p class="calendar-loading">Connect Google Calendar to load your schedule.</p>';setCalendarStatus("Not connected. Sign in to display your calendar.")});
+$("#connectCalendarBtn").addEventListener("click",connectCalendar);$("#refreshCalendarBtn").addEventListener("click",()=>accessToken?fetchCalendarEvents():connectCalendar());$("#disconnectCalendarBtn").addEventListener("click",()=>{if(accessToken&&window.google?.accounts?.oauth2)window.google.accounts.oauth2.revoke(accessToken,()=>{});accessToken=null;driveToken=null;driveExpires=0;calendarRequest++;localStorage.removeItem(GOOGLE_SESSION_KEY);if(window.gapi?.client)window.gapi.client.setToken(null);calendarEvents=[];$("#calendarGrid").innerHTML='<p class="calendar-loading">Connect Google Calendar to load your schedule.</p>';setCalendarStatus("Not connected. Sign in to display your calendar.")});
 $$("[data-calendar-mode]").forEach(b=>b.addEventListener("click",()=>{calendarMode=b.dataset.calendarMode;calendarCursor=new Date(selectedDate);monthShowAll=false;$$("[data-calendar-mode]").forEach(x=>x.classList.toggle("active",x===b));fetchCalendarEvents()}));
 $("#calendarPrev").addEventListener("click",()=>{calendarCursor=calendarMode==="month"?new Date(calendarCursor.getFullYear(),calendarCursor.getMonth()-1,1):shiftDate(calendarCursor,calendarMode==="week"?-7:-1);selectedDate=new Date(calendarCursor);monthShowAll=false;fetchCalendarEvents()});
 $("#calendarNext").addEventListener("click",()=>{calendarCursor=calendarMode==="month"?new Date(calendarCursor.getFullYear(),calendarCursor.getMonth()+1,1):shiftDate(calendarCursor,calendarMode==="week"?7:1);selectedDate=new Date(calendarCursor);monthShowAll=false;fetchCalendarEvents()});
@@ -86,23 +183,49 @@ $("#calendarGrid").addEventListener("click",e=>{
 });
 $("#addCalendarEventBtn").addEventListener("click",()=>openEventDialog(selectedDate));
 $("#eventAllDay").addEventListener("change",syncTimeFields);
+$("#addEventTask").addEventListener("click",addEventTask);
+$("#eventTaskInput").addEventListener("keydown",e=>{if(e.key==="Enter"){e.preventDefault();addEventTask()}});
+$("#eventTaskList").addEventListener("change",e=>{if(e.target.matches("[data-task-check]")){const i=Number(e.target.dataset.taskCheck);eventTasks[i].done=e.target.checked;renderEventTasks()}});
+$("#eventTaskList").addEventListener("click",e=>{const b=e.target.closest("[data-task-remove]");if(b){eventTasks.splice(Number(b.dataset.taskRemove),1);renderEventTasks()}});
+$("#eventReminderMode").addEventListener("change",()=>{if(reminderMode()==="custom"&&!eventReminders.length)eventReminders.push({method:"popup",minutes:15});renderEventReminders()});
+$("#addReminderBtn").addEventListener("click",()=>{if(eventReminders.length<5){eventReminders.push({method:"popup",minutes:30});renderEventReminders()}});
+$("#eventReminderRows").addEventListener("input",e=>{const i=e.target.dataset.reminderMinutes;if(i!==undefined)eventReminders[Number(i)].minutes=e.target.value===""?NaN:Number(e.target.value)});
+$("#eventReminderRows").addEventListener("change",e=>{const i=e.target.dataset.reminderMethod;if(i!==undefined)eventReminders[Number(i)].method=e.target.value});
+$("#eventReminderRows").addEventListener("click",e=>{const b=e.target.closest("[data-reminder-remove]");if(b){eventReminders.splice(Number(b.dataset.reminderRemove),1);renderEventReminders()}});
+$("#uploadAttachmentBtn").addEventListener("click",uploadSelectedFiles);
+$("#eventAttachmentList").addEventListener("click",e=>{const b=e.target.closest("[data-attachment-remove]");if(b&&!uploading){eventAttachments.splice(Number(b.dataset.attachmentRemove),1);attachmentsDirty=true;renderEventAttachments()}});
+
+ $("#eventRepeat").addEventListener("change",syncRepeatFields);
+ $("#repeatEnd").addEventListener("change",syncRepeatFields);
+ $("#deleteEventBtn").addEventListener("click",()=>deleteEvent(false));
+ $("#deleteSeriesBtn").addEventListener("click",()=>deleteEvent(true));
+ $("#eventDialog").addEventListener("cancel",e=>{if($("#saveEventBtn").disabled)e.preventDefault()});
 $("#eventDate").addEventListener("change",()=>{const start=$("#eventDate").value,end=$("#eventEndDate");if(!start)return;if(lastFormStart&&end.value){const delta=Math.round((Date.parse(start)-Date.parse(lastFormStart))/86400000);end.value=dateKey(shiftDate(new Date(end.value+"T12:00:00"),delta))}else end.value=start;lastFormStart=start});
 $("#eventForm").addEventListener("submit",async e=>{
  e.preventDefault();if(!accessToken)return;
  const existing=editEvent, t=formTimes(), title=$("#eventTitle").value.trim();if(!title){alert("Enter an event title.");return}
  const resource={summary:title,location:$("#eventLocation").value.trim(),description:$("#eventDescription").value};
+ let recurrence=null;
+ if(!existing){try{recurrence=recurrenceRule()}catch(err){alert(err.message);return}
+ if(recurrence&&$("#eventRepeat").value==="weekdays"&&[0,6].includes(new Date(t.date+"T12:00:00").getDay())){alert("Choose a weekday for the first occurrence.");return}}
+ if($("#eventTaskInput").value.trim()){if(eventTasks.length>=MAX_TASKS){alert("Maximum 20 subtasks per event.");return}addEventTask()}
+ try{appendEventMetadata(resource,existing)}catch(err){alert(err.message);return}
  const timingChanged=!existing||JSON.stringify(t)!==JSON.stringify(editSnapshot);
  if(timingChanged){
  if(t.allDay){if(t.endDate<t.date){alert("The end date must be on or after the start date.");return}resource.start={date:t.date};resource.end={date:dateKey(shiftDate(new Date(t.endDate+"T12:00:00"),1))}}
  else{const start=new Date(t.date+"T"+t.start+":00"),end=new Date(t.endDate+"T"+t.end+":00");if(!(end>start)){alert("The end must be after the start.");return}resource.start={dateTime:start.toISOString()};resource.end={dateTime:end.toISOString()}}
  }
- const btn=$("#saveEventBtn");if(btn.disabled)return;btn.disabled=true;btn.textContent="Saving…";$("#closeEventDialog").disabled=true;
+ if(recurrence){resource.recurrence=[recurrence];if(!t.allDay){const zone=Intl.DateTimeFormat().resolvedOptions().timeZone||"UTC";resource.start.timeZone=zone;resource.end.timeZone=zone}}
+ const btn=$("#saveEventBtn");if(btn.disabled)return;setEventBusy(true);btn.textContent="Saving…";
  try{
- if(existing){await window.gapi.client.calendar.events.patch({calendarId:"primary",eventId:existing.id,resource,...(existing.attendees?.length?{sendUpdates:"all"}:{})})}
- else{await window.gapi.client.calendar.events.insert({calendarId:"primary",resource})}
+ if(attachmentsDirty){resource.attachments=await mergeAttachments(existing);if(resource.attachments.length>MAX_ATTACHMENTS)throw new Error("Maximum 25 attachments per event.")}
+ const attachmentFlag=attachmentsDirty?{supportsAttachments:true}:{};
+ if(existing){await window.gapi.client.calendar.events.patch({calendarId:"primary",eventId:existing.id,resource,...attachmentFlag,...(existing.attendees?.length?{sendUpdates:"all"}:{})})}
+ else{await window.gapi.client.calendar.events.insert({calendarId:"primary",resource,...attachmentFlag})}
+ rememberCategory($("#eventCategory").value.trim().slice(0,80));
  $("#eventDialog").close();e.target.reset();editEvent=null;syncTimeFields();calendarCursor=new Date(t.date+"T12:00:00");selectedDate=new Date(calendarCursor);await fetchCalendarEvents()
  }catch(err){alert("Could not save the event: "+googleErrorText(err))}
- finally{btn.disabled=false;btn.textContent=existing?"Save changes":"Save to Google Calendar";$("#closeEventDialog").disabled=false}
+ finally{setEventBusy(false);btn.textContent=existing?"Save changes":"Save to Google Calendar"}
 });
 $("#closeEventDialog").addEventListener("click",()=>$("#eventDialog").close());
 if('serviceWorker'in navigator&&location.protocol!=='file:'){navigator.serviceWorker.register('./sw.js').catch(()=>{})}
