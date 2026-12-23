@@ -598,7 +598,7 @@ function updatePushButtons(){
  $("#pushConnectBtn").disabled=pushBusy||pushPrefs.enabled;
  $("#pushWorkerUrl").disabled=pushBusy||pushPrefs.enabled;$("#pushSecret").disabled=pushBusy||pushPrefs.enabled;
  $("#pushEnableBtn").disabled=pushBusy||!pushPrefs.publicKey||pushPrefs.enabled||!pushRegistration;
- $("#pushTestBtn").disabled=pushBusy||!pushPrefs.enabled;$("#pushSyncBtn").disabled=pushBusy||pushSyncRunning||!pushPrefs.enabled;$("#pushDisableBtn").disabled=pushBusy||pushSyncRunning||!pushPrefs.enabled;$("#pushScheduledTestBtn").disabled=pushBusy||!pushPrefs.enabled;$("#pushCheckServiceBtn").disabled=pushBusy||!(pushPrefs.publicKey||taskCloud.enabled);
+ $("#pushTestBtn").disabled=pushBusy||!pushPrefs.enabled;$("#pushSyncBtn").disabled=pushBusy||pushSyncRunning||!pushPrefs.enabled;$("#pushDisableBtn").disabled=pushBusy||pushSyncRunning||!pushPrefs.enabled;$("#pushScheduledTestBtn").disabled=pushBusy||!pushPrefs.enabled;$("#pushCheckServiceBtn").disabled=pushBusy||!(pushPrefs.publicKey||taskCloud.enabled);$("#pushRunDueBtn").disabled=pushBusy||!pushPrefs.enabled;$("#pushRepairBtn").disabled=pushBusy||!pushPrefs.publicKey||!pushRegistration;
  $("#pushConnectionState").textContent=pushPrefs.enabled?"Notifications enabled on this device":pushPrefs.publicKey?"Service connected. Enable notifications on your iPhone.":"Not connected";
  $("#pushLastSync").textContent=pushPrefs.lastSync?"Last synced "+new Date(pushPrefs.lastSync).toLocaleString()+" · "+pushPrefs.lastCount+" reminder(s) scheduled.":"No notification schedule synced yet.";
 }
@@ -748,10 +748,41 @@ async function syncAfterCalendarWrite(btn){
 }
 async function checkPushService(){
  const config=pushPrefs.url&&pushPrefs.secret?pushPrefs:taskCloud;
- try{const s=await pushApi("/status",{},config),fmt=t=>t?new Date(t).toLocaleString():"Not recorded";
- $("#pushDiagnostics").textContent="Paired: "+(s.paired?"yes":"no")+" · Pending: "+s.pending+" · Next: "+fmt(s.next)+" · Last scheduled run: "+fmt(s.lastCron)+(s.lastDelivery?" · Last delivery attempt: "+fmt(s.lastDelivery.at)+" (HTTP "+s.lastDelivery.status+")":"")+(s.lastError&&(!s.lastCron||s.lastError>=s.lastCron)?" · Last scheduled run had an error.":"");
- if(!s.lastCron)pushStatus("No scheduled run has been recorded yet. Check Cloudflare's every-minute Cron Trigger.");
+ try{const s=await pushApi("/status",{},config),fmt=t=>t?new Date(t).toLocaleString():"Not recorded",stale=!s.lastCron||Date.now()-s.lastCron>180000;
+ const permission=typeof Notification!=="undefined"?Notification.permission:"Unavailable";
+ let local="Unknown";try{local=await pushRegistration?.pushManager?.getSubscription()?"Present":"Missing"}catch{}
+ const d=s.diagnostic;
+ $("#pushDiagnostics").textContent=[
+  "Server paired: "+(s.paired?"yes":"no")+" · Device permission: "+permission+" · Subscription: "+local,
+  "Pending: "+s.pending+" · Next: "+fmt(s.next),
+  "Last scheduled run: "+fmt(s.lastCron)+(stale?" (not running recently)":""),
+  "Last completed run: "+fmt(s.cronFinished),
+  s.lastDelivery?"Last delivery: "+fmt(s.lastDelivery.at)+" · "+(s.lastDelivery.kind||"")+" · HTTP "+s.lastDelivery.status+" · "+(s.lastDelivery.source||""):"",
+  d?"Background test: "+fmt(d.due)+" · "+d.state+" · "+d.attempts+" attempt(s)":"No background test recorded.",
+  s.lastError&&(!s.lastCron||s.lastError>=s.lastCron)?"The most recent scheduled run recorded an error.":""
+ ].filter(Boolean).join("\n");
+ if(stale)pushStatus("No recent scheduled run. Check Cloudflare Settings → Triggers → Cron Triggers. It must be * * * * *.");
+ else if(!s.paired||permission==="denied"||local==="Missing")pushStatus("Check iPhone notification permissions and reconnect this iPhone.");
+ else if(s.cronFinished&&s.lastCron-s.cronFinished>120000)pushStatus("The scheduled run started but did not finish. Check Cloudflare Worker logs.");
+ else if(d?.state==="sent")pushStatus("The push service accepted the background test. If it was not displayed, check iPhone notification settings and Focus.");
+ else pushStatus("Notification diagnostics refreshed.");
  }catch(err){pushStatus("Could not check notification service: "+err.message)}
+}
+async function runDueNow(){
+ if(pushBusy||!pushPrefs.enabled)return;
+ pushBusy=true;updatePushButtons();
+ try{const r=await pushApi("/run-due");await checkPushService();pushStatus("Manual run checked "+r.checked+" due reminder(s); push service accepted "+r.accepted+". "+(r.unpaired?"Reconnect your iPhone.":""))}
+ catch(e){pushStatus("Manual run failed: "+e.message)}finally{pushBusy=false;updatePushButtons()}
+}
+async function repairPushDevice(){
+ if(pushBusy||!pushPrefs.publicKey||!pushRegistration||!pushSupported())return;
+ if(!confirm("Reconnect this iPhone as the notification device? Other paired devices will no longer receive alerts."))return;
+ pushBusy=true;updatePushButtons();
+ try{
+ const sub=await pushRegistration.pushManager.getSubscription();
+ const subscription=sub||await pushRegistration.pushManager.subscribe({userVisibleOnly:true,applicationServerKey:pushPublicKey(pushPrefs.publicKey)});
+ await pushApi("/subscribe",{subscription:subscription.toJSON()});pushPrefs.enabled=true;pushPrefs.lastSync=0;pushPersist();pushStatus("Reconnected. Sync reminders now, then run the test.");
+ }catch(e){pushStatus("Reconnect failed: "+e.message)}finally{pushBusy=false;updatePushButtons();if(pushPrefs.enabled)queueNotificationSync(true)}
 }
 async function scheduledPushTest(){
  if(!pushPrefs.enabled)return;
@@ -771,7 +802,7 @@ $("#openPushSettings").addEventListener("click",openPushSettings);
 $("#closePushDialog").addEventListener("click",()=>$("#pushDialog").close());
 $("#pushConnectBtn").addEventListener("click",connectPushService);
 $("#pushEnableBtn").addEventListener("click",enablePushDevice);
-$("#pushTestBtn").addEventListener("click",testPushDevice);$("#pushScheduledTestBtn").addEventListener("click",scheduledPushTest);$("#pushCheckServiceBtn").addEventListener("click",checkPushService);
+$("#pushTestBtn").addEventListener("click",testPushDevice);$("#pushScheduledTestBtn").addEventListener("click",scheduledPushTest);$("#pushCheckServiceBtn").addEventListener("click",checkPushService);$("#pushRunDueBtn").addEventListener("click",runDueNow);$("#pushRepairBtn").addEventListener("click",repairPushDevice);
 $("#pushSyncBtn").addEventListener("click",()=>queueNotificationSync(true));
 $("#pushDisableBtn").addEventListener("click",disablePushDevice);
 $("#pushOptions").addEventListener("change",savePushOptions);
@@ -1109,12 +1140,29 @@ const aiHistory=[],aiEventRefs=new Map();let aiMemory=[],aiPending=[],aiBusy=fal
 const aiShares={tasks:"#aiShareTasks",calendar:"#aiShareCalendar",goals:"#aiShareGoals",notes:"#aiShareNotes",memory:"#aiShareMemory"};
 function aiConfig(){return taskCloud.enabled?taskCloud:pushPrefs}
 function aiApi(path,body={}){return pushApi("/ai/"+path,body,aiConfig())}
+let aiUsageInfo=null;
+function aiUpdateUsage(u){
+ if(!u||!Number.isFinite(u.used)||!Number.isFinite(u.limit)||!Number.isFinite(u.resetAt))return;
+ if(aiUsageInfo&&(u.day<aiUsageInfo.day||u.day===aiUsageInfo.day&&u.used<aiUsageInfo.used))return;
+ aiUsageInfo=u;
+ $("#aiUsageCount").textContent=u.used+" / "+u.limit+" used · "+u.remaining+" remaining";
+ $("#aiUsageProgress").max=u.limit;$("#aiUsageProgress").value=Math.min(u.used,u.limit);
+ $("#aiUsageReset").textContent="Resets "+new Date(u.resetAt).toLocaleString(undefined,{weekday:"short",hour:"numeric",minute:"2-digit"})+" · shared across devices. Cloudflare may limit usage sooner.";
+ $("#aiUsageProgress").parentElement?.setAttribute("data-low",String(u.remaining<=5));
+ $("#aiSend").disabled=aiBusy||u.remaining===0;
+}
+async function aiRefreshUsage(){
+ try{aiUpdateUsage(await aiApi("usage"))}catch(e){$("#aiUsageCount").textContent="Cannot verify usage. Tap Refresh to try again."}
+}
+$("#aiRefreshUsage").addEventListener("click",aiRefreshUsage);
+document.addEventListener("visibilitychange",()=>{if(!document.hidden&&$("#aiDialog").open)aiRefreshUsage()});
+setInterval(()=>{if(!document.hidden&&$("#aiDialog").open)aiRefreshUsage()},60000);
 function aiStatus(s){$("#aiStatus").textContent=s}
 function aiMemoryRender(){
  $("#aiMemoryList").innerHTML=aiMemory.length?aiMemory.map(m=>'<div class="ai-memory-item"><span>'+safe(m.text)+'</span><button type="button" class="text-button" data-remove-ai-memory="'+safe(m.id)+'">Remove</button></div>').join(""):'<p class="fine-print">No memories saved yet.</p>';
 }
 async function aiConnect(){
- try{const r=await aiApi("status");aiMemory=r.memory;aiMemoryRender();aiStatus(r.configured?"Connected · Free daily limit: "+r.limit:"Add a Workers AI binding named AI in Cloudflare.")}
+ try{const r=await aiApi("status");aiMemory=r.memory;aiMemoryRender();aiUpdateUsage(r.usage);aiStatus(r.configured?"Connected · Free daily limit: "+r.limit:"Add a Workers AI binding named AI in Cloudflare.")}
  catch(e){aiStatus("Not connected: "+e.message+" Connect Task sync or Notification settings first.")}
 }
 function aiSavePrefs(){aiPrefs.mode=$("#aiMode").value;for(const [key,sel] of Object.entries(aiShares))aiPrefs[key]=$(sel).checked;localStorage.setItem(AI_PREF_KEY,JSON.stringify(aiPrefs))}
@@ -1186,15 +1234,15 @@ async function aiApply(a){
  updateTravelPreview();return "Calendar editor opened. Review the conflict check and save to apply.";
 }
 async function aiSend(){
- if(aiBusy)return;const msg=$("#aiInput").value.trim();if(!msg)return;
+ if(aiBusy)return;if(aiUsageInfo?.remaining===0){await aiRefreshUsage();if(aiUsageInfo?.remaining===0){aiStatus("Daily limit reached. Wait until the reset time.");return}}const msg=$("#aiInput").value.trim();if(!msg)return;
  if(aiPending.length&&!confirm("Dismiss previous unapplied suggestions and ask a new question?"))return;
  aiPending=[];aiRenderActions();aiSavePrefs();aiBusy=true;$("#aiSend").disabled=true;$("#aiMode").disabled=true;for(const sel of Object.values(aiShares))$(sel).disabled=true;$("#aiInput").value="";
  const history=aiHistory.slice(-8).map(m=>({role:m.role,content:m.content.slice(0,1800)}));aiMessage("user",msg);aiStatus("Reading selected app sections…");
- try{const context=await aiContext();aiStatus("Thinking…");const result=await aiApi("chat",{message:msg,context,history,useMemory:aiPrefs.memory});aiMessage("assistant",result.reply);const proposals=(result.actions||[]).map(aiValidate).filter(Boolean);
+ try{const context=await aiContext();aiStatus("Thinking…");const result=await aiApi("chat",{message:msg,context,history,useMemory:aiPrefs.memory});aiUpdateUsage(result.usage);aiMessage("assistant",result.reply);const proposals=(result.actions||[]).map(aiValidate).filter(Boolean);
  if(aiPrefs.mode==="advisory"){if(proposals.length)aiStatus("Advisory mode: no changes applied.");else aiStatus("Ready.")}
  else {aiPending=proposals; if(aiPrefs.mode==="automatic"&&/^auto:\s/i.test(msg)){const rest=[];for(const a of proposals){if(["create_task","remember"].includes(a.type)){try{aiMessage("assistant",await aiApply(a))}catch(e){rest.push(a)}}else rest.push(a)}aiPending=rest}aiRenderActions();aiStatus(aiPending.length?"Review the proposed changes below.":"Ready.")}
- }catch(e){aiStatus("Could not answer: "+e.message);$("#aiInput").value=msg}
- finally{aiBusy=false;$("#aiSend").disabled=false;$("#aiMode").disabled=false;for(const sel of Object.values(aiShares))$(sel).disabled=false}
+ }catch(e){aiStatus("Could not answer: "+e.message);$("#aiInput").value=msg;await aiRefreshUsage()}
+ finally{aiBusy=false;$("#aiSend").disabled=aiUsageInfo?.remaining===0;$("#aiMode").disabled=false;for(const sel of Object.values(aiShares))$(sel).disabled=false}
 }
 $("#openAi").addEventListener("click",aiOpen);$("#closeAi").addEventListener("click",()=>$("#aiDialog").close());
 $("#aiConnect").addEventListener("click",aiConnect);$("#aiMode").addEventListener("change",aiSavePrefs);for(const sel of Object.values(aiShares))$(sel).addEventListener("change",()=>{aiSavePrefs();aiHistory.length=0;aiPending=[];$("#aiChat").innerHTML="";aiRenderActions();aiStatus("Sharing preferences updated; prior conversation cleared.")});
