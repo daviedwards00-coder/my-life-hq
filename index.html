@@ -44,7 +44,7 @@
         <div class="integration-card"><div class="google-mark">G</div><div class="integration-copy"><strong>Google Calendar</strong><p id="calendarStatus">Not connected. Sign in to display your upcoming events.</p></div><span class="coming" id="calendarBadge">READ ONLY</span></div>
         <button class="primary full" id="connectCalendarBtn" type="button">Connect Google Calendar</button>
         <button class="secondary full" id="disconnectCalendarBtn" type="button" hidden>Disconnect Google Calendar</button>
-        <p class="fine-print">This app requests read-only access to your calendar events. Your Google password is never stored here. Access tokens stay in memory and are not saved to your device.</p>
+        <p class="fine-print">This app requests read-only access to your calendar events. Your Google password is never stored here. A temporary sign-in token is kept in this browser tab so a page refresh does not immediately disconnect you. It expires and may need to be renewed.</p>
         <div class="section-heading"><div><p class="eyebrow">YOUR SCHEDULE</p><h2>Upcoming events</h2></div><button class="text-button" id="refreshCalendarBtn" type="button">Refresh</button></div>
         <div id="calendarEvents" class="task-list empty-state">Connect your calendar to load events.</div>
       </section>
