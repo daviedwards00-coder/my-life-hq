@@ -9,20 +9,20 @@ const SCOPES="https://www.googleapis.com/auth/calendar.events.owned";
 const LIST_SCOPE="https://www.googleapis.com/auth/calendar.calendarlist.readonly", MULTI_PREF="myLifeHQ.multiCalendar.v1", ACTIVE_CAL_KEY="myLifeHQ.activeCalendar.v1";
 let calendarListAllowed=false, calendarListReady=false, calendars=[{id:"primary",name:"Primary calendar"}], activeCalendar="primary", categoryFilter="all", searchRange=null, eventsLoaded=false;
 let calendarEvents=[], editEvent=null, editSnapshot=null, lastFormStart="", monthShowAll=false, calendarRequest=0;
-const save=()=>{localStorage.setItem(KEY,JSON.stringify(data));notificationTaskChange()};
+const save=()=>{localStorage.setItem(KEY,JSON.stringify(data));reconcileTasks();notificationTaskChange()};
 const safe=s=>String(s||"").replace(/[&<>"']/g,c=>({"&":"&amp;","<":"&lt;",">":"&gt;",'"':"&quot;","'":"&#39;"}[c]));
 const dateKey=d=>`${d.getFullYear()}-${String(d.getMonth()+1).padStart(2,"0")}-${String(d.getDate()).padStart(2,"0")}`;
 const dateLabel=d=>d?new Date(d+"T12:00:00").toLocaleDateString(undefined,{month:"short",day:"numeric"}):"";
 function renderTasks(target,items){const el=$(target);if(!items.length){el.className="task-list empty-state";el.textContent="Nothing here yet. Add a task when it comes to mind.";return}el.className="task-list";el.innerHTML=items.map(t=>`<div class="task-row"><input type="checkbox" data-check="${t.id}" ${t.done?"checked":""}><span class="task-text ${t.done?"done":""}">${safe(t.title)}</span><span class="task-date">${dateLabel(t.date)}</span><button class="delete-task" data-delete="${t.id}" aria-label="Delete task">×</button></div>`).join("")}
-function render(){const open=data.tasks.filter(t=>!t.done);$("#openCount").textContent=open.length;$("#goalCount").textContent=data.goals.length;const today=dateKey(new Date());$("#todayDate").textContent=new Date().toLocaleDateString(undefined,{weekday:"long",month:"long",day:"numeric"}).toUpperCase();renderTasks("#todayTasks",open.filter(t=>!t.date||t.date<=today).slice(0,3));let items=filter==="open"?open:filter==="done"?data.tasks.filter(t=>t.done):data.tasks;renderTasks("#allTasks",items);const cats=["All","Career","Money","Education","Health & wellness","Travel","Lifestyle","Personal development","Relationships","Home","Experiences & hobbies"];$("#categoryPills").innerHTML=cats.map(c=>`<button class="pill ${category===c?"active":""}" data-category="${safe(c)}">${safe(c)}</button>`).join("");const goals=data.goals.filter(g=>category==="All"||g.category===category);$("#goalGrid").className=goals.length?"goal-grid":"goal-grid empty-state";$("#goalGrid").innerHTML=goals.length?goals.map(g=>`<article class="goal-card"><div class="goal-art">✧</div><h3>${safe(g.title)}</h3><p>${safe(g.why||"A goal worth making space for.")}</p><small>${safe(g.category)}${g.next?" · Next: "+safe(g.next):""}</small></article>`).join(""):"No goals in this category yet."}
-function showView(name,persist=true){$$('.view').forEach(v=>v.classList.toggle('active',v.id===name+'View'));$$('.nav-item').forEach(b=>b.classList.toggle('active',b.dataset.view===name));if(persist)localStorage.setItem(VIEW_KEY,name);window.scrollTo(0,0);if(name==="calendar"){updateNowLine();const sc=$("#timelineScroll");if(sc?.clientHeight&&!sc.dataset.positioned)positionTimeline()}}
+function render(){const open=data.tasks.filter(t=>!t.done);$("#openCount").textContent=open.length;$("#goalCount").textContent=data.goals.length;const today=dateKey(new Date());$("#todayDate").textContent=new Date().toLocaleDateString(undefined,{weekday:"long",month:"long",day:"numeric"}).toUpperCase();renderTasks("#todayTasks",open.filter(t=>!t.date||t.date<=today).slice(0,3));let items=filter==="open"?open:filter==="done"?data.tasks.filter(t=>t.done):data.tasks;renderTasks("#allTasks",items);renderCalendarTaskList();const cats=["All","Career","Money","Education","Health & wellness","Travel","Lifestyle","Personal development","Relationships","Home","Experiences & hobbies"];$("#categoryPills").innerHTML=cats.map(c=>`<button class="pill ${category===c?"active":""}" data-category="${safe(c)}">${safe(c)}</button>`).join("");const goals=data.goals.filter(g=>category==="All"||g.category===category);$("#goalGrid").className=goals.length?"goal-grid":"goal-grid empty-state";$("#goalGrid").innerHTML=goals.length?goals.map(g=>`<article class="goal-card"><div class="goal-art">✧</div><h3>${safe(g.title)}</h3><p>${safe(g.why||"A goal worth making space for.")}</p><small>${safe(g.category)}${g.next?" · Next: "+safe(g.next):""}</small></article>`).join(""):"No goals in this category yet."}
+function showView(name,persist=true){$$('.view').forEach(v=>v.classList.toggle('active',v.id===name+'View'));$$('.nav-item').forEach(b=>b.classList.toggle('active',b.dataset.view===name));if(persist)localStorage.setItem(VIEW_KEY,name);window.scrollTo(0,0);if(name==="tasks")loadCalendarTasks();if(name==="calendar"){updateNowLine();const sc=$("#timelineScroll");if(sc?.clientHeight&&!sc.dataset.positioned)positionTimeline()}}
 $$('.nav-item').forEach(b=>b.addEventListener('click',()=>showView(b.dataset.view)));$$('[data-go]').forEach(b=>b.addEventListener('click',()=>showView(b.dataset.go)));
 $("#taskForm").addEventListener("submit",e=>{e.preventDefault();const title=$("#taskInput").value.trim();if(!title)return;data.tasks.unshift({id:crypto.randomUUID(),title,date:$("#taskDate").value,done:false});save();$("#taskInput").value="";$("#taskDate").value="";render()});
 document.addEventListener("change",e=>{if(e.target.matches("[data-check]")){const t=data.tasks.find(x=>x.id===e.target.dataset.check);if(t)t.done=e.target.checked;save();render()}});
 document.addEventListener("click",e=>{const del=e.target.closest("[data-delete]");if(del){data.tasks=data.tasks.filter(t=>t.id!==del.dataset.delete);save();render()}const cat=e.target.closest("[data-category]");if(cat){category=cat.dataset.category;render()}const f=e.target.closest("[data-filter]");if(f){filter=f.dataset.filter;$$('.filter').forEach(x=>x.classList.toggle('active',x===f));render()}});
 $("#addGoalBtn").addEventListener("click",()=>$("#goalDialog").showModal());$("#goalForm").addEventListener("submit",e=>{e.preventDefault();data.goals.push({id:crypto.randomUUID(),title:$("#goalTitle").value.trim(),category:$("#goalCategory").value,why:$("#goalWhy").value.trim(),next:$("#goalNext").value.trim()});save();e.target.reset();$("#goalDialog").close();render()});
 $("#notesArea").value=data.notes||"";$("#notesArea").addEventListener("input",()=>{data.notes=$("#notesArea").value;save();$("#notesStatus").textContent="Saved on this device automatically."});
-$("#settingsBtn").addEventListener("click",()=>$("#settingsDialog").showModal());$("#exportBtn").addEventListener("click",()=>{const blob=new Blob([JSON.stringify(data,null,2)],{type:"application/json"});const a=document.createElement("a");a.href=URL.createObjectURL(blob);a.download="my-life-hq-backup.json";a.click();URL.revokeObjectURL(a.href)});$("#clearBtn").addEventListener("click",()=>{if(confirm("Delete all goals, tasks, and notes saved in this browser? This cannot be undone unless you exported a backup.")){data={tasks:[],goals:[],notes:""};save();$("#notesArea").value="";render();$("#settingsDialog").close()}});
+$("#settingsBtn").addEventListener("click",()=>$("#settingsDialog").showModal());$("#exportBtn").addEventListener("click",()=>{const blob=new Blob([JSON.stringify(data,null,2)],{type:"application/json"});const a=document.createElement("a");a.href=URL.createObjectURL(blob);a.download="my-life-hq-backup.json";a.click();URL.revokeObjectURL(a.href)});$("#clearBtn").addEventListener("click",()=>{if(confirm(taskCloud.url?"Clear local goals and notes? Synced tasks will be kept.":"Delete all goals, tasks, and notes saved in this browser? This cannot be undone unless you exported a backup.")){clearLocalAppData();$("#notesArea").value="";render();$("#settingsDialog").close()}});
 function setCalendarStatus(message,connected=false){$("#calendarStatus").textContent=message;$("#homeCalendarStatus").textContent=connected?"Google Calendar connected.":"Connect your calendar to see upcoming events.";$("#calendarBadge").textContent=connected?"CONNECTED":"NOT CONNECTED";$("#connectCalendarBtn").hidden=connected;$("#disconnectCalendarBtn").hidden=!connected;$("#addCalendarEventBtn").disabled=!connected}
 function googleErrorText(err){const e=err?.result?.error||err?.error||err?.body||err;const message=e?.message||e?.error_description||err?.message||"Unknown Google Calendar error";const code=e?.code||err?.status||err?.statusCode||"";return `${code?`Google error ${code}: `:""}${String(message).slice(0,180)}`}
 function loadGoogleLibraries(){return new Promise((resolve,reject)=>{let tries=0;const timer=setInterval(()=>{if(window.gapi&&window.google?.accounts?.oauth2){clearInterval(timer);window.gapi.load('client',async()=>{try{await window.gapi.client.init({discoveryDocs:['https://www.googleapis.com/discovery/v1/apis/calendar/v3/rest']});gapiReady=true;tokenClient=window.google.accounts.oauth2.initTokenClient({client_id:CLIENT_ID,scope:SCOPES,error_callback:()=>setCalendarStatus("Google authorization was closed.",!!accessToken),callback:async response=>{if(response.error){setCalendarStatus("Google sign-in was not completed. Please try again.",!!accessToken);return}
@@ -242,7 +242,7 @@ function renderEventDetails(e){
  ${travelPresent(travel)&&e.start.dateTime?`<section><h3>Travel &amp; buffers</h3>${renderTravelPlan(eventStart(e),eventEnd(e),travel)}${travel.origin?`<p class="fine-print">Starting address: ${safe(travel.origin)}</p>`:""}<p class="fine-print">${travel.reserve?"Reserved as calendar blocks":Object.keys(travel.alerts||{}).length?"Linked reminder entries (available time)":"Planning only"}</p></section>`:""}
  <section><h3>Attachments</h3>${e.attachments?.length?`<ul>${e.attachments.map(a=>`<li>${validAttachmentUrl(a.fileUrl)?`<a href="${safe(validAttachmentUrl(a.fileUrl))}" target="_blank" rel="noopener noreferrer">${safe(a.title||"Attachment")}</a>`:safe(a.title||"Attachment")}</li>`).join("")}</ul>`:'<p class="fine-print">No attachments</p>'}</section>`;
 }
-function replaceCalendarEvent(updated,original){const merged={...original,...updated,_calendarId:eventCalendarId(original),_calendarName:calendarName(original)};const index=calendarEvents.findIndex(e=>eventKey(e)===eventKey(original));if(index>=0){calendarEvents[index]=merged;rebuildVisibleConflicts()}return merged}
+function replaceCalendarEvent(updated,original){const merged={...original,...updated,_calendarId:eventCalendarId(original),_calendarName:calendarName(original)};const index=calendarEvents.findIndex(e=>eventKey(e)===eventKey(original));if(index>=0){calendarEvents[index]=merged;rebuildVisibleConflicts()}syncCalendarTaskEvent(merged);return merged}
 async function openEventDetails(event){
  if(!event||!accessToken)return;
  detailEvent=event;const version=++detailVersion;detailBusy=true;$("#eventDetailsStatus").textContent="Refreshing details…";renderEventDetails(event);$("#eventDetailsDialog").showModal();
@@ -374,7 +374,7 @@ async function fetchCalendarEvents(){
  else{start=new Date(calendarCursor.getFullYear(),calendarCursor.getMonth(),calendarCursor.getDate());end=shiftDate(start,1)}
  let items=[];
  for(const calendar of chosenCalendars()){let pageToken;do{const response=await calendarClient().events.list({calendarId:calendar.id,timeMin:start.toISOString(),timeMax:end.toISOString(),maxResults:250,orderBy:"startTime",singleEvents:true,...(searchRange?.query?{q:searchRange.query}:{}),...(pageToken?{pageToken}:{})});if(request!==calendarRequest||accessToken!==token)return;items.push(...(response.result.items||[]).filter(e=>e.start&&e.status!=="cancelled").map(e=>({...e,_calendarId:calendar.id,_calendarName:calendar.name})));pageToken=response.result.nextPageToken}while(pageToken)}
- calendarEvents=items;eventsLoaded=true;refreshCategories();updateCategoryFilter();setCalendarStatus("Connected to Google Calendar.",true);renderCalendar();queueNotificationSync();
+ calendarEvents=items;eventsLoaded=true;refreshCategories();updateCategoryFilter();setCalendarStatus("Connected to Google Calendar.",true);renderCalendar();queueNotificationSync();if(localStorage.getItem(VIEW_KEY)==="tasks")loadCalendarTasks();
  }catch(err){if(request!==calendarRequest||accessToken!==token)return;const detail=googleErrorText(err);const unauthorized=Number(err?.status||err?.result?.error?.code)===401;if(unauthorized){accessToken=null;localStorage.removeItem(GOOGLE_SESSION_KEY);window.gapi.client.setToken(null)}grid.innerHTML=`<p class="calendar-error">${safe(detail)}. ${unauthorized?"Reconnect Google Calendar.":"Try refreshing your calendar."}</p>`;setCalendarStatus(`Calendar load failed: ${detail}`,!unauthorized)}
 }
 function syncTimeFields(){const allDay=$("#eventAllDay").checked;$("#eventTimeFields").hidden=allDay;$("#eventStart").required=!allDay;$("#eventEnd").required=!allDay}
@@ -454,7 +454,7 @@ async function deleteEvent(series=false){
  const detail=series?"Delete the entire repeating series (all past and future occurrences)":event.recurringEventId?"Delete only this occurrence":"Delete this event";
  if(!confirm(detail+' of "'+(event.summary||"Untitled event")+'"? This removes it from Google Calendar.'+(event.attendees?.length?" Guests will be notified.":"")))return;
  setEventBusy(true);const button=$(series?"#deleteSeriesBtn":"#deleteEventBtn");const old=button.textContent;button.textContent="Deleting…";
- try{await calendarClient().events.delete({calendarId:eventCalendarId(event),eventId:target,sendUpdates:"all"});try{await removeRelatedTravelBlocks(eventCalendarId(event),event,series)}catch(err){alert("The event was deleted, but some linked travel blocks may remain in Google Calendar. Remove those blocks manually: "+googleErrorText(err))}$("#eventDialog").close();editEvent=null;await fetchCalendarEvents();queueNotificationSync(true)}
+ try{await calendarClient().events.delete({calendarId:eventCalendarId(event),eventId:target,sendUpdates:"all"});try{await removeRelatedTravelBlocks(eventCalendarId(event),event,series)}catch(err){alert("The event was deleted, but some linked travel blocks may remain in Google Calendar. Remove those blocks manually: "+googleErrorText(err))}$("#eventDialog").close();editEvent=null;await fetchCalendarEvents();queueNotificationSync(true);if(calendarTaskLoaded)loadCalendarTasks()}
  catch(err){alert("Could not delete the event: "+googleErrorText(err))}
  finally{button.textContent=old;setEventBusy(false)}
 }
@@ -491,7 +491,7 @@ $("#exitSearchBtn").addEventListener("click",()=>{searchRange=null;setSearchMode
 $("#calendarExportBtn").addEventListener("click",exportCSV);
 $("#calendarPrintBtn").addEventListener("click",printSchedule);
 $("#searchFrom").value=dateKey(shiftDate(new Date(),-180));$("#searchTo").value=dateKey(shiftDate(new Date(),185));updateCalendarSelectors();
-$("#connectCalendarBtn").addEventListener("click",connectCalendar);$("#refreshCalendarBtn").addEventListener("click",()=>accessToken?fetchCalendarEvents():connectCalendar());$("#disconnectCalendarBtn").addEventListener("click",()=>{if(accessToken&&window.google?.accounts?.oauth2)window.google.accounts.oauth2.revoke(accessToken,()=>{});accessToken=null;driveToken=null;driveExpires=0;calendarRequest++;calendarListAllowed=false;calendarListReady=false;calendars=[{id:"primary",name:"Primary calendar"}];activeCalendar="primary";eventsLoaded=false;searchRange=null;setSearchMode(false);updateCalendarSelectors();localStorage.removeItem(GOOGLE_SESSION_KEY);if(window.gapi?.client)window.gapi.client.setToken(null);calendarEvents=[];visibleConflictIndex.clear();$("#visibleConflictSummary").hidden=true;$("#calendarGrid").innerHTML='<p class="calendar-loading">Connect Google Calendar to load your schedule.</p>';setCalendarStatus("Not connected. Sign in to display your calendar.")});
+$("#connectCalendarBtn").addEventListener("click",connectCalendar);$("#refreshCalendarBtn").addEventListener("click",()=>accessToken?fetchCalendarEvents():connectCalendar());$("#disconnectCalendarBtn").addEventListener("click",()=>{if(accessToken&&window.google?.accounts?.oauth2)window.google.accounts.oauth2.revoke(accessToken,()=>{});accessToken=null;driveToken=null;driveExpires=0;calendarRequest++;calendarListAllowed=false;calendarListReady=false;calendars=[{id:"primary",name:"Primary calendar"}];activeCalendar="primary";eventsLoaded=false;searchRange=null;setSearchMode(false);updateCalendarSelectors();localStorage.removeItem(GOOGLE_SESSION_KEY);if(window.gapi?.client)window.gapi.client.setToken(null);calendarEvents=[];calendarTaskRequest++;calendarTaskEvents=[];calendarTaskLoaded=false;calendarTaskStatus="Connect Google Calendar to load event checklists.";renderCalendarTaskList();visibleConflictIndex.clear();$("#visibleConflictSummary").hidden=true;$("#calendarGrid").innerHTML='<p class="calendar-loading">Connect Google Calendar to load your schedule.</p>';setCalendarStatus("Not connected. Sign in to display your calendar.")});
 $$("[data-calendar-mode]").forEach(b=>b.addEventListener("click",()=>{calendarMode=b.dataset.calendarMode;calendarCursor=new Date(selectedDate);monthShowAll=false;$$("[data-calendar-mode]").forEach(x=>x.classList.toggle("active",x===b));fetchCalendarEvents()}));
 $("#calendarPrev").addEventListener("click",()=>{calendarCursor=calendarMode==="month"?new Date(calendarCursor.getFullYear(),calendarCursor.getMonth()-1,1):shiftDate(calendarCursor,calendarMode==="week"?-7:-1);selectedDate=new Date(calendarCursor);monthShowAll=false;fetchCalendarEvents()});
 $("#calendarNext").addEventListener("click",()=>{calendarCursor=calendarMode==="month"?new Date(calendarCursor.getFullYear(),calendarCursor.getMonth()+1,1):shiftDate(calendarCursor,calendarMode==="week"?7:1);selectedDate=new Date(calendarCursor);monthShowAll=false;fetchCalendarEvents()});
@@ -569,7 +569,7 @@ $("#eventForm").addEventListener("submit",async e=>{
  catch(err){alert("Your event was saved, but linked blocks or buffer alerts may be incomplete. Edit and save the original event again to retry. "+googleErrorText(err))}
  }
  rememberCategory($("#eventCategory").value.trim().slice(0,80));if(!existing&&activeCalendar!=="__all__"&&$("#eventCalendar").value&&$("#eventCalendar").value!==activeCalendar){activeCalendar=$("#eventCalendar").value;localStorage.setItem(ACTIVE_CAL_KEY,activeCalendar);updateCalendarSelectors()}
- $("#eventDialog").close();e.target.reset();editEvent=null;syncTimeFields();if(!existing&&searchRange){searchRange=null;setSearchMode(false)}calendarCursor=new Date(t.date+"T12:00:00");selectedDate=new Date(calendarCursor);await fetchCalendarEvents();queueNotificationSync(true)
+ $("#eventDialog").close();e.target.reset();editEvent=null;syncTimeFields();if(!existing&&searchRange){searchRange=null;setSearchMode(false)}calendarCursor=new Date(t.date+"T12:00:00");selectedDate=new Date(calendarCursor);await fetchCalendarEvents();queueNotificationSync(true);if(calendarTaskLoaded)loadCalendarTasks()
  }catch(err){alert("Could not save the event: "+googleErrorText(err))}
  finally{setEventBusy(false);btn.textContent=existing?"Save changes":"Save to Google Calendar"}
 });
@@ -737,6 +737,173 @@ if(navigator.serviceWorker)navigator.serviceWorker.ready.then(reg=>{pushRegistra
 document.addEventListener("visibilitychange",()=>{if(!document.hidden)queueNotificationSync()});
 setInterval(()=>queueNotificationSync(),15*60*1000);
 if(pushPrefs.enabled&&!pushPrefs.events&&!pushPrefs.buffers&&!pushPrefs.daily)queueNotificationSync();
+
+// Event checklists stay in Google Calendar and are edited in place from the Tasks tab.
+let calendarTaskEvents=[],calendarTaskRequest=0,calendarTaskLoaded=false,calendarTaskBusy=false,calendarTaskStatus="";
+function eventChecklistEntries(event){
+ const props=eventPrivate(event),items=[];
+ for(let i=0;i<MAX_TASKS;i++){const key=TASK_PREFIX+i;try{const task=JSON.parse(props[key]||"null");if(task&&typeof task.title==="string")items.push({key,title:task.title,done:!!task.done})}catch{}}
+ return items;
+}
+function renderCalendarTaskList(){
+ const el=$("#calendarTasksList");if(!el)return;
+ const events=calendarTaskEvents.filter(e=>e.start&&e.status!=="cancelled"&&!isTravelBlock(e)).sort((a,b)=>eventStart(a)-eventStart(b));
+ const groups=events.map(event=>({event,tasks:eventChecklistEntries(event).filter(t=>filter==="all"||filter==="done"&&t.done||filter==="open"&&!t.done)})).filter(g=>g.tasks.length);
+ $("#calendarTasksStatus").textContent=calendarTaskStatus||(!accessToken?"Connect Google Calendar to see your event checklists.":"Open Tasks or tap Refresh to load event checklists.");
+ $("#calendarTasksCount").textContent=groups.reduce((n,g)=>n+g.tasks.length,0)+" task(s)";
+ el.innerHTML=groups.length?groups.map(({event,tasks})=>`<section class="linked-task-group"><button type="button" class="linked-event-title" data-linked-event="${safe(eventKey(event))}">${safe(event.summary||"(No title)")}</button><small>${safe(detailsTime(event))} · ${safe(calendarName(event))}</small>${tasks.map(t=>`<label class="linked-task-row"><input type="checkbox" data-linked-task="${safe(eventKey(event))}" data-linked-key="${safe(t.key)}" ${t.done?"checked":""} ${calendarTaskBusy||!accessToken||!canEdit(event)?"disabled":""}><span class="${t.done?"checked-task":""}">${safe(t.title)}</span></label>`).join("")}</section>`).join(""):(calendarTaskLoaded?'<p class="fine-print">No matching calendar-event tasks in this date range.</p>':"");
+ $("#refreshCalendarTasks").disabled=calendarTaskBusy;
+}
+function syncCalendarTaskEvent(updated){
+ if(!updated?.id||!calendarTaskLoaded)return;
+ const key=eventKey(updated),index=calendarTaskEvents.findIndex(e=>eventKey(e)===key);
+ if(index>=0){calendarTaskEvents[index]=updated;renderCalendarTaskList()}
+}
+async function loadCalendarTasks(){
+ if(!accessToken||!gapiReady){calendarTaskStatus="Connect Google Calendar to load event checklists.";renderCalendarTaskList();return}
+ if(calendarTaskBusy)return;const request=++calendarTaskRequest,token=accessToken;
+ const from=$("#calendarTaskFrom").value,to=$("#calendarTaskTo").value;
+ if(!from||!to||to<from||Date.parse(to)-Date.parse(from)>730*86400000){calendarTaskStatus="Choose a date range of up to two years.";renderCalendarTaskList();return}
+ const start=new Date(from+"T00:00:00"),end=shiftDate(new Date(to+"T00:00:00"),1);
+ calendarTaskStatus="Loading event checklists…";renderCalendarTaskList();
+ try{
+ const items=[];for(const calendar of calendars){let pageToken;do{
+ const response=await calendarClient().events.list({calendarId:calendar.id,timeMin:start.toISOString(),timeMax:end.toISOString(),singleEvents:true,showDeleted:false,maxResults:250,...(pageToken?{pageToken}:{})});
+ if(request!==calendarTaskRequest||accessToken!==token)return;
+ items.push(...(response.result.items||[]).filter(e=>e.start&&e.status!=="cancelled"&&eventChecklistEntries(e).length).map(e=>({...e,_calendarId:calendar.id,_calendarName:calendar.name})));pageToken=response.result.nextPageToken;
+ }while(pageToken)}
+ calendarTaskEvents=items;calendarTaskLoaded=true;calendarTaskStatus="Synced from Google Calendar. Changes update the original event.";
+ }catch(err){if(request!==calendarTaskRequest)return;calendarTaskStatus="Could not refresh event checklists. "+googleErrorText(err)}
+ renderCalendarTaskList();
+}
+async function changeCalendarTask(eventKeyValue,key,done){
+ if(calendarTaskBusy||!accessToken||!/^mlhq\.task\.\d+$/.test(key))return;
+ const event=calendarTaskEvents.find(e=>eventKey(e)===eventKeyValue),old=event&&eventChecklistEntries(event).find(t=>t.key===key);
+ if(!event||!old||!canEdit(event))return;
+ calendarTaskBusy=true;calendarTaskStatus="Saving checklist…";renderCalendarTaskList();
+ try{
+ const fresh=(await calendarClient().events.get({calendarId:eventCalendarId(event),eventId:event.id})).result;
+ const current=eventChecklistEntries(fresh).find(t=>t.key===key);
+ if(!current||current.title!==old.title)throw Error("This checklist changed on another device. Refresh it before trying again.");
+ const raw=JSON.parse(eventPrivate(fresh)[key]),updated=JSON.stringify({...raw,done});
+ const response=await calendarClient().events.patch({calendarId:eventCalendarId(event),eventId:event.id,resource:{extendedProperties:{private:{[key]:updated}}}});
+ const fallback={...fresh,extendedProperties:{...fresh.extendedProperties,private:{...eventPrivate(fresh),[key]:updated}}};
+ const merged=replaceCalendarEvent(response.result?.id?response.result:fallback,event);
+ syncCalendarTaskEvent(merged);
+ if(detailEvent&&eventKey(detailEvent)===eventKey(event)){detailEvent=merged;renderEventDetails(merged)}
+ if(eventsLoaded)renderCalendar();calendarTaskStatus="Checklist saved to Google Calendar.";
+ }catch(err){calendarTaskStatus="Could not save checklist. "+googleErrorText(err)}
+ finally{calendarTaskBusy=false;renderCalendarTaskList()}
+}
+$("#calendarTaskFrom").value=dateKey(shiftDate(new Date(),-90));$("#calendarTaskTo").value=dateKey(shiftDate(new Date(),180));
+$("#refreshCalendarTasks").addEventListener("click",loadCalendarTasks);
+$("#calendarTasksList").addEventListener("change",e=>{if(e.target.matches("[data-linked-task]"))changeCalendarTask(e.target.dataset.linkedTask,e.target.dataset.linkedKey,e.target.checked)});
+$("#calendarTasksList").addEventListener("click",e=>{const button=e.target.closest("[data-linked-event]");if(button){const event=calendarTaskEvents.find(e=>eventKey(e)===button.dataset.linkedEvent);if(event)openEventDetails(event)}});
+
+// Optional private task synchronization. This does not subscribe the computer to push notifications.
+const TASK_CLOUD_PREF="myLifeHQ.taskCloud.v1", TASK_RECORD_KEY="myLifeHQ.taskRecords.v1", TASK_ACTOR_KEY="myLifeHQ.taskActor.v1";
+const taskCloudDefaults=()=>({url:"",secret:"",enabled:false,lastSync:0});
+let taskCloud=taskCloudDefaults(),taskRecords=new Map(),taskDirty=new Set(),taskActor="",taskCloudBusy=false,taskCloudTimer=null,taskCloudAgain=false,taskSyncStatus="";
+try{taskCloud={...taskCloudDefaults(),...JSON.parse(localStorage.getItem(TASK_CLOUD_PREF)||"{}")};taskActor=localStorage.getItem(TASK_ACTOR_KEY)||crypto.randomUUID();localStorage.setItem(TASK_ACTOR_KEY,taskActor);
+ const stored=JSON.parse(localStorage.getItem(TASK_RECORD_KEY)||"{}");taskRecords=new Map((stored.records||[]).map(r=>[r.id,r]));taskDirty=new Set(stored.dirty||[]);
+}catch{taskActor=crypto.randomUUID()}
+function persistTaskRecords(){localStorage.setItem(TASK_RECORD_KEY,JSON.stringify({records:[...taskRecords.values()],dirty:[...taskDirty]}))}
+function persistTaskCloud(){localStorage.setItem(TASK_CLOUD_PREF,JSON.stringify(taskCloud))}
+function taskVersionCompare(a,b){if(!b)return 1;if(a.rev!==b.rev)return a.rev-b.rev;return a.actor>b.actor?1:a.actor<b.actor?-1:0}
+function makeTaskRecord(id,task){const prev=taskRecords.get(id);return {id,rev:Math.max(Date.now(),(prev?.rev||0)+1),actor:taskActor,deleted:task===null,task:task===null?null:JSON.parse(JSON.stringify(task))}}
+function reconcileTasks({allowDeletes=true}={}){
+ let changed=false;const localIds=new Set();
+ for(const task of data.tasks){if(!task?.id||!task.title)continue;task.date=typeof task.date==="string"?task.date:"";task.done=!!task.done;localIds.add(task.id);
+ const prev=taskRecords.get(task.id);if(!prev||prev.deleted||JSON.stringify(prev.task)!==JSON.stringify(task)){taskRecords.set(task.id,makeTaskRecord(task.id,task));taskDirty.add(task.id);changed=true}}
+ if(allowDeletes)for(const [id,prev] of taskRecords)if(!localIds.has(id)&&!prev.deleted){taskRecords.set(id,makeTaskRecord(id,null));taskDirty.add(id);changed=true}
+ if(changed){persistTaskRecords();queueTaskCloudSync(true)}
+}
+function mergeTaskRecord(remote){
+ if(!remote||typeof remote.id!=="string"||!Number.isSafeInteger(remote.rev)||typeof remote.actor!=="string"||typeof remote.deleted!=="boolean")return false;
+ if(!remote.deleted&&(!remote.task||remote.task.id!==remote.id||!remote.task.title))return false;
+ const local=taskRecords.get(remote.id);
+ if(taskVersionCompare(remote,local)>0){taskRecords.set(remote.id,remote);taskDirty.delete(remote.id);return true}
+ return false;
+}
+function projectSyncedTasks(){
+ const existingOrder=new Map(data.tasks.map((t,i)=>[t.id,i]));
+ data.tasks=[...taskRecords.values()].filter(r=>!r.deleted&&r.task).sort((a,b)=>{
+ const ai=existingOrder.get(a.id),bi=existingOrder.get(b.id);
+ if(ai!==undefined&&bi!==undefined)return ai-bi;if(ai!==undefined)return 1;if(bi!==undefined)return -1;return b.rev-a.rev
+ }).map(r=>JSON.parse(JSON.stringify(r.task)));
+ localStorage.setItem(KEY,JSON.stringify(data));persistTaskRecords();notificationTaskChange();render();
+}
+function setTaskSyncStatus(message){taskSyncStatus=message;$("#taskCloudStatus").textContent=message;$("#taskSyncBadge").textContent=taskCloud.enabled?(taskCloudBusy?"Syncing…":"Cloud sync on"):"Local only"}
+function updateTaskSyncButtons(){
+ $("#taskCloudConnectBtn").disabled=taskCloudBusy||taskCloud.enabled;$("#taskCloudSyncBtn").disabled=taskCloudBusy||!taskCloud.enabled;$("#taskCloudDisconnectBtn").disabled=taskCloudBusy||!taskCloud.enabled;
+ $("#taskCloudUrl").disabled=taskCloud.enabled||taskCloudBusy;$("#taskCloudSecret").disabled=taskCloud.enabled||taskCloudBusy;
+ $("#taskCloudLastSync").textContent=taskCloud.lastSync?"Last synced "+new Date(taskCloud.lastSync).toLocaleString():"Not synced yet";
+ $("#taskSyncBadge").textContent=taskCloud.enabled?(taskCloudBusy?"Syncing…":"Cloud sync on"):"Local only";
+}
+function openTaskCloud(){
+ $("#settingsDialog").close();$("#taskCloudUrl").value=taskCloud.url||pushPrefs.url||"";$("#taskCloudSecret").value=taskCloud.secret||pushPrefs.secret||"";
+ updateTaskSyncButtons();setTaskSyncStatus(taskSyncStatus|| (taskCloud.enabled?"Connected to your private task database.":"Connect the same Worker on your iPhone and computer."));$("#taskCloudDialog").showModal();
+}
+async function connectTaskCloud(){
+ if(taskCloudBusy||taskCloud.enabled)return;
+ const config={url:validPushUrl($("#taskCloudUrl").value),secret:$("#taskCloudSecret").value.trim()};
+ if(!config.url||config.secret.length<32){setTaskSyncStatus("Enter your Cloudflare Worker URL and private pairing key.");return}
+ taskCloudBusy=true;updateTaskSyncButtons();setTaskSyncStatus("Connecting to your private task database…");
+ try{
+ await pushApi("/tasks/setup",{},config);
+ taskCloud={...taskCloud,...config,enabled:true,lastSync:0};
+ // On first connection or reconnect, submit local records. Existing remote tasks are merged, never replaced.
+ for(const id of taskRecords.keys())taskDirty.add(id);persistTaskRecords();persistTaskCloud();
+ }catch(err){setTaskSyncStatus("Could not connect: "+err.message)}
+ finally{taskCloudBusy=false;updateTaskSyncButtons()}
+ if(taskCloud.enabled)await syncTaskCloud();
+}
+async function syncTaskCloud(){
+ if(!taskCloud.enabled)return;if(taskCloudBusy){taskCloudAgain=true;return}
+ taskCloudBusy=true;updateTaskSyncButtons();setTaskSyncStatus("Syncing tasks…");
+ try{
+ const config={...taskCloud},dirty=[...taskDirty].map(id=>taskRecords.get(id)).filter(Boolean);
+ for(let i=0;i<dirty.length;i+=10){const batch=dirty.slice(i,i+10);await pushApi("/tasks/push",{records:batch},config);
+ for(const r of batch){const current=taskRecords.get(r.id);if(current&&taskVersionCompare(current,r)===0)taskDirty.delete(r.id)}persistTaskRecords()}
+ let changed=false,after="",pages=0;
+ do{const result=await pushApi("/tasks/pull",{after},config);if(!Array.isArray(result.records))throw Error("Invalid response from task database.");
+ for(const record of result.records)if(mergeTaskRecord(record))changed=true;
+ if(result.next&&result.next===after)throw Error("Task database cursor did not advance.");after=result.next||"";if(++pages>100)throw Error("Task database exceeds the current 10,000 record sync limit.");
+ // Persist page merges even if a future page fails.
+ persistTaskRecords();if(changed){projectSyncedTasks();changed=false}
+ }while(after);
+ taskCloud.lastSync=Date.now();persistTaskCloud();setTaskSyncStatus("Tasks are up to date on this device. Edits save offline and sync when connected.");
+ }catch(err){setTaskSyncStatus("Sync paused. Your local tasks are safe. "+err.message)}
+ finally{taskCloudBusy=false;updateTaskSyncButtons();if(taskCloudAgain){taskCloudAgain=false;queueTaskCloudSync(true)}}
+}
+function queueTaskCloudSync(force=false){
+ if(!taskCloud.enabled)return;if(!force&&Date.now()-taskCloud.lastSync<60000)return;
+ if(taskCloudBusy){taskCloudAgain=true;return}
+ if(taskCloudTimer)clearTimeout(taskCloudTimer);
+ taskCloudTimer=setTimeout(()=>{taskCloudTimer=null;syncTaskCloud()},force?500:1200);
+}
+function disconnectTaskCloud(){
+ if(taskCloudBusy||!taskCloud.enabled)return;
+ if(!confirm("Disconnect task syncing on this device? Your local and cloud tasks will be kept."))return;
+ taskCloud.enabled=false;taskCloud.secret="";persistTaskCloud();setTaskSyncStatus("Sync disconnected. Your tasks are still saved locally.");updateTaskSyncButtons();
+}
+function clearLocalAppData(){
+ // Clearing the device's notes/goals does not delete private cloud tasks. Individual task deletion syncs normally.
+ if(taskCloud.url){data.goals=[];data.notes="";localStorage.setItem(KEY,JSON.stringify(data));notificationTaskChange();return}
+ data={tasks:[],goals:[],notes:""};save();
+}
+$("#openTaskCloud").addEventListener("click",openTaskCloud);
+$("#taskSyncBadge").addEventListener("click",openTaskCloud);
+$("#closeTaskCloud").addEventListener("click",()=>$("#taskCloudDialog").close());
+$("#taskCloudConnectBtn").addEventListener("click",connectTaskCloud);
+$("#taskCloudSyncBtn").addEventListener("click",()=>syncTaskCloud());
+$("#taskCloudDisconnectBtn").addEventListener("click",disconnectTaskCloud);
+document.addEventListener("visibilitychange",()=>{if(!document.hidden)queueTaskCloudSync(true)});
+setInterval(()=>{if(!document.hidden)queueTaskCloudSync()},60000);
+// Initial migration preserves existing tasks and also recovers locally saved records after an interrupted merge.
+if(taskRecords.size){for(const t of data.tasks)if(!taskRecords.has(t.id)){taskRecords.set(t.id,makeTaskRecord(t.id,t));taskDirty.add(t.id)}projectSyncedTasks()}
+else reconcileTasks({allowDeletes:false});
+updateTaskSyncButtons();if(taskCloud.enabled)queueTaskCloudSync(true);
 
 if('serviceWorker'in navigator&&location.protocol!=='file:'){navigator.serviceWorker.register('./sw.js').catch(()=>{})}
 render();const lastView=localStorage.getItem(VIEW_KEY);showView(["today","vision","tasks","calendar","notes"].includes(lastView)?lastView:"today",false);restoreCalendarSession();
