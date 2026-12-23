@@ -1101,5 +1101,110 @@ if(taskRecords.size){for(const t of data.tasks)if(!taskRecords.has(t.id)){taskRe
 else reconcileTasks({allowDeletes:false});
 updateTaskSyncButtons();if(taskCloud.enabled)queueTaskCloudSync(true);
 
+// Personal assistant. Model output is untrusted; only whitelisted, validated proposals reach app tools.
+const AI_PREF_KEY="myLifeHQ.assistantPrefs.v1";
+let aiPrefs={mode:"assisted",tasks:true,calendar:true,goals:true,notes:false,memory:true};
+try{aiPrefs={...aiPrefs,...JSON.parse(localStorage.getItem(AI_PREF_KEY)||"{}")}}catch{}
+const aiHistory=[],aiEventRefs=new Map();let aiMemory=[],aiPending=[],aiBusy=false;
+const aiShares={tasks:"#aiShareTasks",calendar:"#aiShareCalendar",goals:"#aiShareGoals",notes:"#aiShareNotes",memory:"#aiShareMemory"};
+function aiConfig(){return taskCloud.enabled?taskCloud:pushPrefs}
+function aiApi(path,body={}){return pushApi("/ai/"+path,body,aiConfig())}
+function aiStatus(s){$("#aiStatus").textContent=s}
+function aiMemoryRender(){
+ $("#aiMemoryList").innerHTML=aiMemory.length?aiMemory.map(m=>'<div class="ai-memory-item"><span>'+safe(m.text)+'</span><button type="button" class="text-button" data-remove-ai-memory="'+safe(m.id)+'">Remove</button></div>').join(""):'<p class="fine-print">No memories saved yet.</p>';
+}
+async function aiConnect(){
+ try{const r=await aiApi("status");aiMemory=r.memory;aiMemoryRender();aiStatus(r.configured?"Connected · Free daily limit: "+r.limit:"Add a Workers AI binding named AI in Cloudflare.")}
+ catch(e){aiStatus("Not connected: "+e.message+" Connect Task sync or Notification settings first.")}
+}
+function aiSavePrefs(){aiPrefs.mode=$("#aiMode").value;for(const [key,sel] of Object.entries(aiShares))aiPrefs[key]=$(sel).checked;localStorage.setItem(AI_PREF_KEY,JSON.stringify(aiPrefs))}
+function aiOpen(){
+ $("#aiMode").value=aiPrefs.mode;for(const [key,sel] of Object.entries(aiShares))$(sel).checked=!!aiPrefs[key];
+ const today=dateKey(new Date()),open=data.tasks.filter(t=>!t.done);
+ $("#aiInsights").textContent=open.filter(t=>t.date&&t.date<today).length+" overdue · "+open.filter(t=>t.date===today).length+" due today · "+data.goals.length+" goals. Ask for a plan or a review.";
+ $("#aiDialog").showModal();aiConnect();
+}
+function aiMessage(role,message){aiHistory.push({role,content:message});const div=document.createElement("div");div.className="ai-msg "+role;div.textContent=message;$("#aiChat").appendChild(div);$("#aiChat").scrollTop=$("#aiChat").scrollHeight}
+const aiStr=(x,n=160)=>typeof x==="string"?x.trim().slice(0,n):"";
+function aiDate(v){if(typeof v!=="string"||!/^\d{4}-\d{2}-\d{2}$/.test(v))return false;const d=new Date(v+"T12:00:00");return Number.isFinite(+d)&&dateKey(d)===v}
+function aiTime(v){return typeof v==="string"&&/^([01]\d|2[0-3]):[0-5]\d$/.test(v)}
+async function aiContext(){
+ const now=new Date(),c={today:dateKey(now),time:localTime(now),timezone:Intl.DateTimeFormat().resolvedOptions().timeZone};
+ if(aiPrefs.tasks){const tasks=data.tasks.slice().sort((a,b)=>Number(a.done)-Number(b.done)||taskSort(a,b));c.tasks=tasks.slice(0,45).map(t=>({id:t.id,title:aiStr(t.title,120),date:t.date,time:t.time,done:t.done,urgency:t.urgency,goal:aiStr(t.goal,80),project:aiStr(t.project,80),tags:(t.tags||[]).slice(0,5),subtasks:(t.subtasks||[]).slice(0,5).map(s=>({title:aiStr(s.title,80),done:s.done}))}));c.taskCount=tasks.length}
+ if(aiPrefs.goals){c.goals=data.goals.slice(0,20).map(g=>({title:aiStr(g.title,70),category:g.category,next:aiStr(g.next,100),why:aiStr(g.why,140)}));c.goalCount=data.goals.length}
+ if(aiPrefs.notes)c.notes=aiStr(data.notes,1800);
+ aiEventRefs.clear();
+ if(aiPrefs.calendar){try{const ev=(await loadPushCalendarEvents()).sort((a,b)=>eventStart(a)-eventStart(b));const max=55;c.calendar={rangeStart:dateKey(shiftDate(now,-1)),rangeEnd:dateKey(shiftDate(now,43)),total:ev.length,complete:ev.length<=max,events:ev.slice(0,max).map((e,i)=>{const id="event-"+crypto.randomUUID().slice(0,12);aiEventRefs.set(id,e);return {id,title:aiStr(e.summary,100),start:e.start?.dateTime||e.start?.date,end:e.end?.dateTime||e.end?.date,busy:e.transparency!=="transparent",calendar:calendars.find(x=>x.id===eventCalendarId(e))?.name,checklist:eventChecklistEntries(e).slice(0,4).map(t=>({title:aiStr(t.title,75),done:t.done}))}})}}catch(e){c.calendar={available:false,message:googleErrorText(e)}}}
+ // Keep payload bounded; do not silently imply a truncated schedule is complete.
+ while(JSON.stringify(c).length>17000){if(c.calendar?.events?.length){const removed=c.calendar.events.pop();aiEventRefs.delete(removed.id);c.calendar.complete=false}else if(c.tasks?.length)c.tasks.pop();else if(c.goals?.length)c.goals.pop();else break}
+ return c;
+}
+const AI_TYPES=["create_task","edit_task","complete_task","schedule_task","create_event","edit_event","create_goal","append_note","remember"];
+function aiValidate(a){
+ if(!a||!AI_TYPES.includes(a.type))return null;
+ const p={type:a.type};
+ for(const [key,max] of Object.entries({id:160,title:120,notes:1500,text:500,category:60,why:500,next:100,location:180,description:1500}))if(typeof a[key]==="string")p[key]=aiStr(a[key],max);
+ for(const k of ["date","time","start","end"]){if(a[k]!==undefined){if(a[k]===""&&["date","time"].includes(k)){p[k]="";continue}if(!(k==="date"?aiDate(a[k]):aiTime(a[k])))return null;p[k]=a[k]}}
+ if([1,2,3].includes(a.urgency))p.urgency=a.urgency;
+ if(Array.isArray(a.tags))p.tags=a.tags.map(x=>aiStr(x,40)).filter(Boolean).slice(0,8);
+ if(Array.isArray(a.subtasks))p.subtasks=a.subtasks.map(x=>aiStr(x,120)).filter(Boolean).slice(0,10);
+ if(a.type==="complete_task"){if(typeof a.done!=="boolean")return null;p.done=a.done}
+ if(["edit_task","complete_task","schedule_task"].includes(a.type)&&(!aiPrefs.tasks||!data.tasks.some(t=>t.id===p.id)))return null;
+ if(a.type==="edit_event"&&(!aiPrefs.calendar||!aiEventRefs.has(p.id)))return null;
+ if(["create_task","create_event","create_goal"].includes(a.type)&&!p.title)return null;
+ if(["remember","append_note"].includes(a.type)&&!p.text)return null;
+ if(["schedule_task","create_event"].includes(a.type)&&(!p.date||!p.start||!p.end||p.end<=p.start))return null;
+ if(a.type==="edit_event"&&((a.date!==undefined&&!p.date)||(p.start&&!p.end)||(!p.start&&p.end)||p.start&&p.end<=p.start))return null;
+ if(a.type==="create_task"&&p.time&&!p.date)return null;
+ return p;
+}
+function aiActionLabel(a){
+ const t=data.tasks.find(t=>t.id===a.id),e=aiEventRefs.get(a.id);
+ const labels={create_task:"Create task",edit_task:"Review task edit",complete_task:a.done?"Complete task":"Reopen task",schedule_task:"Review task calendar block",create_event:"Review new calendar event",edit_event:"Review event edit",create_goal:"Create goal",append_note:"Append to notes",remember:"Save memory"};
+ return labels[a.type]+": "+(a.title||t?.title||e?.summary||a.text||"");
+}
+function aiRenderActions(){
+ $("#aiActions").innerHTML=aiPending.map((a,i)=>{const fields=Object.entries(a).filter(([k])=>!["type","id","title"].includes(k)).map(([k,v])=>k+": "+(Array.isArray(v)?v.join(", "):v)).join("\n");return '<div class="ai-action"><strong>'+safe(aiActionLabel(a))+'</strong><pre>'+safe(fields)+'</pre><div class="ai-compose-row"><button type="button" class="primary" data-ai-approve="'+i+'">'+(["create_event","edit_event","schedule_task","edit_task"].includes(a.type)?"Open editor":"Approve")+'</button><button type="button" class="secondary" data-ai-reject="'+i+'">Dismiss</button></div></div>'}).join("");
+}
+async function aiRemember(text){const r=await aiApi("memory/add",{text});aiMemory=r.memory;aiMemoryRender()}
+async function aiApply(a){
+ const t=data.tasks.find(t=>t.id===a.id);
+ if(["edit_task","complete_task","schedule_task"].includes(a.type)&&!t)throw Error("Task no longer exists.");
+ switch(a.type){
+ case "remember":await aiRemember(a.text);return "Memory saved.";
+ case "append_note":data.notes=(data.notes||"")+(data.notes?"\n\n":"")+a.text;$("#notesArea").value=data.notes;save();return "Note appended on this device.";
+ case "create_goal":{const cats=["Career","Money","Education","Health & wellness","Travel","Lifestyle","Personal development","Relationships","Home","Experiences & hobbies"];data.goals.push({id:crypto.randomUUID(),title:a.title.slice(0,70),category:cats.includes(a.category)?a.category:"Personal development",why:a.why||"",next:a.next||""});save();render();return "Goal created on this device."}
+ case "create_task":data.tasks.unshift({id:crypto.randomUUID(),title:a.title,date:a.date||"",time:a.time||"",done:false,createdAt:Date.now(),urgency:a.urgency||0,tags:a.tags||[],notes:a.notes||"",subtasks:(a.subtasks||[]).map(title=>({title,done:false})),repeat:"none",repeatEvery:1,reminderMode:"default",photos:[]});save();render();return "Task created.";
+ case "complete_task":completeRichTask(a.id,a.done);return a.done?"Task completed.":"Task reopened.";
+ case "edit_task":$("#aiDialog").close();openTaskEditor(t);for(const [k,sel] of Object.entries({title:"#taskEditTitle",date:"#taskEditDate",time:"#taskEditTime",urgency:"#taskUrgency",notes:"#taskNotes"}))if(a[k]!==undefined)$(sel).value=String(a[k]);updateTaskEditorFields();return "Task editor opened. Save to apply changes.";
+ case "schedule_task":if(!accessToken)throw Error("Connect Calendar first.");$("#aiDialog").close();scheduleTaskOnCalendar(t);break;
+ case "create_event":if(!accessToken)throw Error("Connect Calendar first.");$("#aiDialog").close();openEventDialog(new Date(a.date+"T12:00:00"));$("#eventTitle").value=a.title;$("#eventLocation").value=a.location||"";$("#eventDescription").value=a.description||"";break;
+ case "edit_event":{const ref=aiEventRefs.get(a.id);if(!ref||!accessToken)throw Error("Refresh calendar and ask again.");const fresh=(await calendarClient().events.get({calendarId:eventCalendarId(ref),eventId:ref.id})).result;if(!fresh?.id||fresh.status==="cancelled"||!canEdit({...fresh,_calendarId:eventCalendarId(ref)}))throw Error("Event is no longer editable.");$("#aiDialog").close();openEventDialog(new Date(eventDate(fresh)+"T12:00:00"),{...fresh,_calendarId:eventCalendarId(ref)});if(a.title)$("#eventTitle").value=a.title;break}
+ }
+ if(a.date){const oldStart=$("#eventDate").value,oldEnd=$("#eventEndDate").value;const span=a.type==="edit_event"&&!a.start&&aiDate(oldStart)&&aiDate(oldEnd)?Math.max(0,Math.round((Date.parse(oldEnd)-Date.parse(oldStart))/86400000)):0;$("#eventDate").value=a.date;$("#eventEndDate").value=dateKey(shiftDate(new Date(a.date+"T12:00:00"),span));lastFormStart=a.date}
+ if(a.start&&a.end){$("#eventAllDay").checked=false;$("#eventStart").value=a.start;$("#eventEnd").value=a.end;syncTimeFields()}
+ updateTravelPreview();return "Calendar editor opened. Review the conflict check and save to apply.";
+}
+async function aiSend(){
+ if(aiBusy)return;const msg=$("#aiInput").value.trim();if(!msg)return;
+ if(aiPending.length&&!confirm("Dismiss previous unapplied suggestions and ask a new question?"))return;
+ aiPending=[];aiRenderActions();aiSavePrefs();aiBusy=true;$("#aiSend").disabled=true;$("#aiMode").disabled=true;for(const sel of Object.values(aiShares))$(sel).disabled=true;$("#aiInput").value="";
+ const history=aiHistory.slice(-8).map(m=>({role:m.role,content:m.content.slice(0,1800)}));aiMessage("user",msg);aiStatus("Reading selected app sections…");
+ try{const context=await aiContext();aiStatus("Thinking…");const result=await aiApi("chat",{message:msg,context,history,useMemory:aiPrefs.memory});aiMessage("assistant",result.reply);const proposals=(result.actions||[]).map(aiValidate).filter(Boolean);
+ if(aiPrefs.mode==="advisory"){if(proposals.length)aiStatus("Advisory mode: no changes applied.");else aiStatus("Ready.")}
+ else {aiPending=proposals; if(aiPrefs.mode==="automatic"&&/^auto:\s/i.test(msg)){const rest=[];for(const a of proposals){if(["create_task","remember"].includes(a.type)){try{aiMessage("assistant",await aiApply(a))}catch(e){rest.push(a)}}else rest.push(a)}aiPending=rest}aiRenderActions();aiStatus(aiPending.length?"Review the proposed changes below.":"Ready.")}
+ }catch(e){aiStatus("Could not answer: "+e.message);$("#aiInput").value=msg}
+ finally{aiBusy=false;$("#aiSend").disabled=false;$("#aiMode").disabled=false;for(const sel of Object.values(aiShares))$(sel).disabled=false}
+}
+$("#openAi").addEventListener("click",aiOpen);$("#closeAi").addEventListener("click",()=>$("#aiDialog").close());
+$("#aiConnect").addEventListener("click",aiConnect);$("#aiMode").addEventListener("change",aiSavePrefs);for(const sel of Object.values(aiShares))$(sel).addEventListener("change",()=>{aiSavePrefs();aiHistory.length=0;aiPending=[];$("#aiChat").innerHTML="";aiRenderActions();aiStatus("Sharing preferences updated; prior conversation cleared.")});
+$("#aiForm").addEventListener("submit",e=>{e.preventDefault();aiSend()});
+$("#aiClearChat").addEventListener("click",()=>{if(aiBusy)return;aiHistory.length=0;aiPending=[];$("#aiChat").innerHTML="";aiRenderActions();aiStatus("Conversation cleared. Saved memories are unchanged.")});
+document.addEventListener("click",e=>{const b=e.target.closest("[data-ai-prompt]");if(b&&!aiBusy)$("#aiInput").value=b.dataset.aiPrompt});
+$("#aiMemoryForm").addEventListener("submit",async e=>{e.preventDefault();try{await aiRemember($("#aiMemoryInput").value.trim());$("#aiMemoryInput").value="";aiStatus("Memory saved.")}catch(err){aiStatus(err.message)}});
+$("#aiMemoryList").addEventListener("click",async e=>{const b=e.target.closest("[data-remove-ai-memory]");if(!b||!confirm("Forget this memory on all devices?"))return;try{const r=await aiApi("memory/delete",{id:b.dataset.removeAiMemory});aiMemory=r.memory;aiMemoryRender();aiStatus("Memory removed.")}catch(err){aiStatus(err.message)}});
+$("#aiActions").addEventListener("click",async e=>{if(aiBusy)return;const b=e.target.closest("[data-ai-approve],[data-ai-reject]");if(!b)return;const i=Number(b.dataset.aiApprove??b.dataset.aiReject),a=aiPending[i];if(!a)return;if(b.dataset.aiReject!==undefined){aiPending.splice(i,1);aiRenderActions();return}if(aiPrefs.mode==="advisory"){aiStatus("Switch to Assisted mode to approve this proposal.");return}aiBusy=true;b.disabled=true;try{const msg=await aiApply(a);aiPending.splice(i,1);aiRenderActions();aiStatus(msg);aiMessage("assistant",msg)}catch(err){aiStatus(err.message);b.disabled=false}finally{aiBusy=false}});
+$("#aiVoice").addEventListener("click",()=>{const Speech=window.SpeechRecognition||window.webkitSpeechRecognition;if(!Speech){aiStatus("Voice recognition is unavailable here. Use the microphone on your iPhone keyboard to dictate.");$("#aiInput").focus();return}try{const r=new Speech();r.lang=navigator.language||"en-US";r.interimResults=false;r.onresult=e=>{$("#aiInput").value+=($("#aiInput").value?" ":"")+e.results[0][0].transcript};r.onerror=()=>aiStatus("Voice was unavailable. Try your keyboard microphone instead.");r.start();aiStatus("Listening…")}catch{aiStatus("Use your keyboard microphone to dictate.")}});
+
 if('serviceWorker'in navigator&&location.protocol!=='file:'){navigator.serviceWorker.register('./sw.js').catch(()=>{})}
 render();const lastView=localStorage.getItem(VIEW_KEY);showView(["today","vision","tasks","calendar","notes"].includes(lastView)?lastView:"today",false);restoreCalendarSession();
