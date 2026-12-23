@@ -234,6 +234,7 @@ function renderEventDetails(e){
  $("#detailsEditBtn").hidden=!canEdit(e);$("#detailsDuplicateBtn").hidden=isTravelBlock(e)||!e.start||!!e.eventType&&e.eventType!=="default";
  $("#detailsEditBtn").disabled=detailBusy;$("#detailsDuplicateBtn").disabled=detailBusy;
  $("#eventDetailsContent").innerHTML=`<p class="details-date">${safe(detailsTime(e))}</p><p class="details-meta">${safe(calendarName(e))}${eventCategory(e)?" · "+safe(eventCategory(e)):""}${e.recurringEventId?" · Repeating event":""}</p>${isTravelBlock(e)?'<p class="fine-print">This is a linked travel or buffer event. Edit the original event to change the block.</p>':""}
+ ${conflictDetailsMarkup(e)}
  ${e.location?`<section><h3>Location</h3><p>${safe(e.location)}</p>${maps?`<a href="${safe(maps)}" target="_blank" rel="noopener noreferrer" class="event-directions">Get directions in Google Maps</a>`:""}</section>`:""}
  ${e.description?`<section><h3>Notes</h3><p class="details-notes">${safe(e.description)}</p></section>`:""}
  <section><h3>Subtasks <span class="details-count">${done}/${tasks.length} complete</span></h3>${tasks.length?`<div class="details-progress"><span style="width:${Math.round(done/tasks.length*100)}%"></span></div><div class="details-task-list">${tasks.map((t,i)=>`<label class="details-task"><input type="checkbox" data-detail-task="${i}" ${t.done?"checked":""} ${canCheck?"":"disabled"}><span class="${t.done?"checked-task":""}">${safe(t.title)}</span></label>`).join("")}</div>`:'<p class="fine-print">No subtasks. Add them by editing the event.</p>'}${tasks.length&&!canEdit(e)?'<p class="fine-print">The checklist is read-only for this event.</p>':""}</section>
@@ -241,7 +242,7 @@ function renderEventDetails(e){
  ${travelPresent(travel)&&e.start.dateTime?`<section><h3>Travel &amp; buffers</h3>${renderTravelPlan(eventStart(e),eventEnd(e),travel)}${travel.origin?`<p class="fine-print">Starting address: ${safe(travel.origin)}</p>`:""}<p class="fine-print">${travel.reserve?"Reserved as calendar blocks":Object.keys(travel.alerts||{}).length?"Linked reminder entries (available time)":"Planning only"}</p></section>`:""}
  <section><h3>Attachments</h3>${e.attachments?.length?`<ul>${e.attachments.map(a=>`<li>${validAttachmentUrl(a.fileUrl)?`<a href="${safe(validAttachmentUrl(a.fileUrl))}" target="_blank" rel="noopener noreferrer">${safe(a.title||"Attachment")}</a>`:safe(a.title||"Attachment")}</li>`).join("")}</ul>`:'<p class="fine-print">No attachments</p>'}</section>`;
 }
-function replaceCalendarEvent(updated,original){const merged={...original,...updated,_calendarId:eventCalendarId(original),_calendarName:calendarName(original)};const index=calendarEvents.findIndex(e=>eventKey(e)===eventKey(original));if(index>=0)calendarEvents[index]=merged;return merged}
+function replaceCalendarEvent(updated,original){const merged={...original,...updated,_calendarId:eventCalendarId(original),_calendarName:calendarName(original)};const index=calendarEvents.findIndex(e=>eventKey(e)===eventKey(original));if(index>=0){calendarEvents[index]=merged;rebuildVisibleConflicts()}return merged}
 async function openEventDetails(event){
  if(!event||!accessToken)return;
  detailEvent=event;const version=++detailVersion;detailBusy=true;$("#eventDetailsStatus").textContent="Refreshing details…";renderEventDetails(event);$("#eventDetailsDialog").showModal();
@@ -268,7 +269,39 @@ $("#eventDetailsDialog").addEventListener("cancel",e=>{e.preventDefault();closeE
 $("#eventDetailsContent").addEventListener("change",e=>{if(e.target.matches("[data-detail-task]"))changeDetailTask(Number(e.target.dataset.detailTask),e.target.checked)});
 $("#detailsEditBtn").addEventListener("click",()=>{const event=detailEvent;if(event&&!detailBusy){closeEventDetails();openEventDialog(selectedDate,event)}});
 $("#detailsDuplicateBtn").addEventListener("click",()=>{const event=detailEvent;if(event&&!detailBusy){closeEventDetails();duplicateEvent(event)}});
-function eventMarkup(e){return `<div class="agenda-event colored-event${isTravelBlock(e)?" buffer-entry":""}" data-details-event="${safe(eventKey(e))}"${colorStyle(e)}><time>${safe(eventTime(e))}</time><div class="event-details"><button type="button" class="event-title-button" data-details-event="${safe(eventKey(e))}">${safe(e.summary||"(No title)")}</button>${isTravelBlock(e)?'<small>Linked travel/buffer block · Edit the original event to change it</small>':""}${e.recurringEventId?'<small class="repeat-note">↻ Repeats</small>':""}${calendars.length>1?`<small>${safe(calendarName(e))}</small>`:""}${eventCategory(e)?`<small class="event-category">${safe(eventCategory(e))}</small>`:""}${readEventTasks(e).length?`<small>Checklist: ${readEventTasks(e).filter(t=>t.done).length}/${readEventTasks(e).length} complete</small>`:""}${e.attachments?.length?`<small>📎 ${e.attachments.length} attachment(s)</small>`:""}${e.location?`<small>${safe(e.location)}</small>`:""}${e.description?`<small>${safe(e.description)}</small>`:""}${eventTravelMarkup(e)}</div>${canEdit(e)?`<button type="button" class="text-button event-edit" data-edit-event="${safe(eventKey(e))}" aria-label="Edit ${safe(e.summary||"event")}">Edit</button>`:""}${!isTravelBlock(e)&&e.start&&(!e.eventType||e.eventType==="default")?`<button type="button" class="text-button event-edit" data-duplicate-event="${safe(eventKey(e))}">Duplicate</button>`:""}</div>`}
+// Visual warnings for overlaps already present in the currently loaded calendar range.
+let visibleConflictIndex=new Map();
+function conflictEligible(e){return e?.id&&e.start&&e.status!=="cancelled"&&!e.attendees?.some(a=>a.self&&a.responseStatus==="declined")&&(e.transparency!=="transparent"||isTravelBlock(e))&&eventEnd(e)>eventStart(e)}
+function conflictParentKey(e){const parent=eventPrivate(e)[BLOCK_PARENT];return parent?JSON.stringify([eventCalendarId(e),parent]):eventKey(e)}
+function buildVisibleConflicts(events){
+ const index=new Map(),lookup=new Map(events.map(e=>[eventKey(e),e])),sorted=events.filter(conflictEligible).sort((a,b)=>eventStart(a)-eventStart(b));
+ function record(source,other,via){
+ const key=eventKey(source),entries=index.get(key)||[];
+ if(!entries.some(x=>eventKey(x.event)===eventKey(other)&&x.via===via)){entries.push({event:other,via});index.set(key,entries)}
+ }
+ function add(a,b){record(a,b,"");const parent=lookup.get(conflictParentKey(a));if(parent&&eventKey(parent)!==eventKey(a))record(parent,b,a.summary||"Linked buffer")}
+ for(let i=0;i<sorted.length;i++){const a=sorted[i],aEnd=eventEnd(a);
+ for(let j=i+1;j<sorted.length;j++){const b=sorted[j];if(eventStart(b)>=aEnd)break;
+ if(eventKey(a)===eventKey(b)||conflictParentKey(a)===conflictParentKey(b))continue;
+ if(eventStart(a)<eventEnd(b)){add(a,b);add(b,a)}
+ }}
+ return index;
+}
+function rebuildVisibleConflicts(){visibleConflictIndex=buildVisibleConflicts(calendarEvents)}
+function eventConflicts(e){return visibleConflictIndex.get(eventKey(e))||[]}
+function conflictClass(e){return eventConflicts(e).length?" has-schedule-conflict":""}
+function conflictIcon(e){return eventConflicts(e).length?'<span class="conflict-icon" aria-label="Scheduling conflict" title="Scheduling conflict">⚠ </span>':""}
+function conflictDetailsMarkup(e){
+ const conflicts=eventConflicts(e);if(!conflicts.length)return "";
+ return `<section class="conflict-details"><h3>⚠ Scheduling conflicts</h3><ul>${conflicts.map(({event,via})=>`<li>${safe(event.summary||"(No title)")} · ${safe(detailsTime(event))}${via?" · overlaps "+safe(via):""}</li>`).join("")}</ul><p class="fine-print">Based on events loaded in this calendar view.</p></section>`;
+}
+function updateConflictSummary(){
+ const [start,end]=viewBounds(),visible=calendarEvents.filter(e=>matchesCategory(e)&&e.start&&eventStart(e)<end&&eventEnd(e)>start&&(calendarMode==="day"||!isTravelBlock(e))&&eventConflicts(e).length);
+ const count=new Set(visible.map(eventKey)).size,el=$("#visibleConflictSummary");
+ el.hidden=!count;
+ el.textContent=count?count+" "+(count===1?"event has":"events have")+" a scheduling conflict in this view. Tap an event marked ⚠ for details.":"";
+}
+function eventMarkup(e){return `<div class="agenda-event colored-event${isTravelBlock(e)?" buffer-entry":""}${conflictClass(e)}" data-details-event="${safe(eventKey(e))}"${colorStyle(e)}><time>${safe(eventTime(e))}</time><div class="event-details"><button type="button" class="event-title-button" data-details-event="${safe(eventKey(e))}">${conflictIcon(e)}${safe(e.summary||"(No title)")}</button>${eventConflicts(e).length?`<small class="conflict-note">Overlapping event${eventConflicts(e).length>1?"s":""}</small>`:""}${isTravelBlock(e)?'<small>Linked travel/buffer block · Edit the original event to change it</small>':""}${e.recurringEventId?'<small class="repeat-note">↻ Repeats</small>':""}${calendars.length>1?`<small>${safe(calendarName(e))}</small>`:""}${eventCategory(e)?`<small class="event-category">${safe(eventCategory(e))}</small>`:""}${readEventTasks(e).length?`<small>Checklist: ${readEventTasks(e).filter(t=>t.done).length}/${readEventTasks(e).length} complete</small>`:""}${e.attachments?.length?`<small>📎 ${e.attachments.length} attachment(s)</small>`:""}${e.location?`<small>${safe(e.location)}</small>`:""}${e.description?`<small>${safe(e.description)}</small>`:""}${eventTravelMarkup(e)}</div>${canEdit(e)?`<button type="button" class="text-button event-edit" data-edit-event="${safe(eventKey(e))}" aria-label="Edit ${safe(e.summary||"event")}">Edit</button>`:""}${!isTravelBlock(e)&&e.start&&(!e.eventType||e.eventType==="default")?`<button type="button" class="text-button event-edit" data-duplicate-event="${safe(eventKey(e))}">Duplicate</button>`:""}</div>`}
 function monthAgenda(){
  const first=monthStart(calendarCursor),end=new Date(first.getFullYear(),first.getMonth()+1,1),today=new Date();today.setHours(0,0,0,0);
  const current=first<=today&&today<end, start=current&&!monthShowAll?today:first;
@@ -276,7 +309,7 @@ function monthAgenda(){
  for(let d=new Date(start);d<end;d=shiftDate(d,1)){const events=viewEventsForDay(d,"month");if(!events.length)continue;count+=events.length;groups+=`<section class="agenda-day"><div class="agenda-day-heading"><strong>${d.toLocaleDateString(undefined,{weekday:"long",month:"short",day:"numeric"})}</strong></div><div class="agenda-events">${events.map(eventMarkup).join("")}</div></section>`}
  return `<div class="month-agenda"><div class="month-agenda-title"><h3>${current&&!monthShowAll?"Remaining events":"All events"} · ${first.toLocaleDateString(undefined,{month:"long"})}</h3>${current?`<button class="text-button" type="button" id="monthAgendaToggle">${monthShowAll?"Show remaining":"Show all month"}</button>`:""}</div>${count?groups:'<p class="calendar-empty-day">No events in this date range.</p>'}</div>`;
 }
-function renderMonth(){const first=monthStart(calendarCursor),gridStart=startOfWeek(first),today=dateKey(new Date()),selected=dateKey(selectedDate);let cells="";for(let i=0;i<42;i++){const d=shiftDate(gridStart,i),key=dateKey(d),ev=viewEventsForDay(d,"month");cells+=`<button class="month-cell ${d.getMonth()!==calendarCursor.getMonth()?"outside":""} ${key===selected?"selected":""} ${key===today?"today":""}" data-select-date="${key}"><span class="cell-number">${d.getDate()}</span><span class="cell-events">${ev.slice(0,2).map(e=>`<span class="calendar-event-chip colored-chip${isTravelBlock(e)?" buffer-entry":""}" data-details-event="${safe(eventKey(e))}"${colorStyle(e)}>${safe(e.summary||"(No title)")}</span>`).join("")}${ev.length>2?`<small>+${ev.length-2} more</small>`:""}</span></button>`}const agenda=viewEventsForDay(selectedDate,"month");$("#calendarGrid").innerHTML=`<div class="calendar-weekdays">${["Sun","Mon","Tue","Wed","Thu","Fri","Sat"].map(x=>`<span>${x}</span>`).join("")}</div><div class="month-cells">${cells}</div><div class="selected-day-agenda"><div class="selected-agenda-heading"><strong>${selectedDate.toLocaleDateString(undefined,{weekday:"long",month:"long",day:"numeric"})}</strong><button class="text-button" id="addSelectedDayEvent">＋ Add event</button></div>${agenda.length?`<div class="agenda-events">${agenda.map(eventMarkup).join("")}</div>`:`<p class="calendar-empty-day">No events scheduled for this date.</p>`}</div>${monthAgenda()}`;$("#addSelectedDayEvent").addEventListener("click",()=>openEventDialog(selectedDate))}
+function renderMonth(){const first=monthStart(calendarCursor),gridStart=startOfWeek(first),today=dateKey(new Date()),selected=dateKey(selectedDate);let cells="";for(let i=0;i<42;i++){const d=shiftDate(gridStart,i),key=dateKey(d),ev=viewEventsForDay(d,"month");cells+=`<button class="month-cell ${d.getMonth()!==calendarCursor.getMonth()?"outside":""} ${key===selected?"selected":""} ${key===today?"today":""}" data-select-date="${key}"><span class="cell-number">${d.getDate()}${ev.some(x=>eventConflicts(x).length)?`<span class="conflict-icon" title="Scheduling conflict" aria-label="Scheduling conflict"> ⚠</span>`:""}</span><span class="cell-events">${ev.slice(0,2).map(e=>`<span class="calendar-event-chip colored-chip${isTravelBlock(e)?" buffer-entry":""}${conflictClass(e)}" data-details-event="${safe(eventKey(e))}"${colorStyle(e)}>${conflictIcon(e)}${safe(e.summary||"(No title)")}</span>`).join("")}${ev.length>2?`<small>+${ev.length-2} more</small>`:""}</span></button>`}const agenda=viewEventsForDay(selectedDate,"month");$("#calendarGrid").innerHTML=`<div class="calendar-weekdays">${["Sun","Mon","Tue","Wed","Thu","Fri","Sat"].map(x=>`<span>${x}</span>`).join("")}</div><div class="month-cells">${cells}</div><div class="selected-day-agenda"><div class="selected-agenda-heading"><strong>${selectedDate.toLocaleDateString(undefined,{weekday:"long",month:"long",day:"numeric"})}</strong><button class="text-button" id="addSelectedDayEvent">＋ Add event</button></div>${agenda.length?`<div class="agenda-events">${agenda.map(eventMarkup).join("")}</div>`:`<p class="calendar-empty-day">No events scheduled for this date.</p>`}</div>${monthAgenda()}`;$("#addSelectedDayEvent").addEventListener("click",()=>openEventDialog(selectedDate))}
 function renderAgenda(mode){const start=mode==="week"?startOfWeek(calendarCursor):new Date(calendarCursor.getFullYear(),calendarCursor.getMonth(),calendarCursor.getDate());const count=mode==="week"?7:1;let html="";for(let i=0;i<count;i++){const d=shiftDate(start,i),ev=viewEventsForDay(d,mode);html+=`<section class="agenda-day ${dateKey(d)===dateKey(new Date())?"today":""}"><div class="agenda-day-heading"><strong>${d.toLocaleDateString(undefined,{weekday:"long",month:"short",day:"numeric"})}</strong><button class="text-button" data-add-date="${dateKey(d)}">＋ Add</button></div>${ev.length?`<div class="agenda-events">${ev.map(eventMarkup).join("")}</div>`:`<p class="calendar-empty-day">No events scheduled.</p>`}</section>`}$("#calendarGrid").innerHTML=`<div class="agenda-view">${html}</div>`;$$("[data-add-date]").forEach(b=>b.addEventListener("click",()=>openEventDialog(new Date(b.dataset.addDate+"T12:00:00"))))}
 // Wall-clock minutes on a local calendar day. Clip overnight events to each day's bounds.
 function minuteOfDay(d){return d.getHours()*60+d.getMinutes()+d.getSeconds()/60}
@@ -294,7 +327,7 @@ function timedSegments(day,events){
 }
 function timelineClock(d){return d.toLocaleTimeString([],{hour:"numeric",minute:"2-digit"})}
 function timelineSlotMarkup(x){const e=x.event,clr=EVENT_COLORS[String(e.colorId||"")]||"#9b7752",time=timelineClock(eventStart(e))+" – "+timelineClock(eventEnd(e));
- return `<button type="button" class="timeline-event${isTravelBlock(e)?" buffer-entry":""}" data-details-event="${safe(eventKey(e))}" aria-label="${safe((e.summary||"Untitled event")+", "+time)}" title="${safe((e.summary||"Untitled event")+" · "+time)}" style="--event-color:${clr};top:${x.top/14.4}%;height:${(x.end-x.top)/14.4}%;left:${x.lane*100/x.lanes}%;width:${100/x.lanes}%"><strong>${safe(e.summary||"(No title)")}</strong><small>${safe(time)}</small></button>`;
+ return `<button type="button" class="timeline-event${isTravelBlock(e)?" buffer-entry":""}${conflictClass(e)}" data-details-event="${safe(eventKey(e))}" aria-label="${safe((e.summary||"Untitled event")+", "+time)}" title="${safe((e.summary||"Untitled event")+" · "+time)}" style="--event-color:${clr};top:${x.top/14.4}%;height:${(x.end-x.top)/14.4}%;left:${x.lane*100/x.lanes}%;width:${100/x.lanes}%"><strong>${conflictIcon(e)}${safe(e.summary||"(No title)")}</strong><small>${safe(time)}</small></button>`;
 }
 function updateNowLine(now=new Date()){
  const key=dateKey(now),top=minuteOfDay(now)/14.4;
@@ -317,7 +350,7 @@ function renderTimeline(mode){
  const old=$("#timelineScroll"),same=old?.dataset?.range===key,scrollTop=old?.scrollTop||0,scrollLeft=old?.scrollLeft||0,positioned=old?.dataset?.positioned;
  const dayData=days.map(d=>({d,events:viewEventsForDay(d,mode)}));
  const heads=dayData.map(({d})=>`<div class="timeline-day-head ${dateKey(d)===today?"current-day":""}">${mode==="week"?`<button type="button" class="timeline-day-label" data-timeline-day="${dateKey(d)}" aria-label="Open ${safe(d.toLocaleDateString(undefined,{weekday:"long",month:"long",day:"numeric"}))}">${safe(d.toLocaleDateString(undefined,{weekday:"short"}))} <strong>${d.getDate()}</strong></button>`:`<span class="timeline-day-label">${safe(d.toLocaleDateString(undefined,{weekday:"short"}))} <strong>${d.getDate()}</strong></span>`}<button type="button" class="timeline-add" data-timeline-add="${dateKey(d)}" aria-label="Add event on ${safe(d.toLocaleDateString())}">＋</button></div>`).join("");
- const allDay=dayData.map(({events})=>`<div class="timeline-all-day">${events.filter(e=>e.start.date).map(e=>`<button type="button" class="timeline-all-event colored-chip" data-details-event="${safe(eventKey(e))}"${colorStyle(e)}>${safe(e.summary||"(No title)")}</button>`).join("")}</div>`).join("");
+ const allDay=dayData.map(({events})=>`<div class="timeline-all-day">${events.filter(e=>e.start.date).map(e=>`<button type="button" class="timeline-all-event colored-chip${conflictClass(e)}" data-details-event="${safe(eventKey(e))}"${colorStyle(e)}>${conflictIcon(e)}${safe(e.summary||"(No title)")}</button>`).join("")}</div>`).join("");
  const hours=Array.from({length:24},(_,i)=>`<span style="top:${i/24*100}%">${i===0?"12 AM":i===12?"12 PM":i%12+(i<12?" AM":" PM")}</span>`).join("");
  const cols=dayData.map(({d,events})=>`<div class="timeline-column ${dateKey(d)===today?"current-day":""}" data-timeline-date="${dateKey(d)}">${timedSegments(d,events).map(timelineSlotMarkup).join("")}<div class="timeline-now-line" data-now-date="${dateKey(d)}" hidden><span></span></div></div>`).join("");
  $("#calendarGrid").innerHTML=`<div class="timeline-controls"><button type="button" class="text-button" id="scheduleLayoutToggle">List view</button><button type="button" class="text-button" id="timelineNow" data-dates="${days.map(dateKey).join(",")}" ${days.some(d=>dateKey(d)===today)?"":"hidden"}>Jump to now</button></div><div class="timeline-scroll" id="timelineScroll" data-range="${key}" tabindex="0" aria-label="${mode==="week"?"Weekly":"Daily"} calendar, scroll to see hours"><div class="timeline-board ${mode==="week"?"week-board":"day-board"}" style="--days:${days.length}"><div class="timeline-sticky"><div class="timeline-grid timeline-head"><div class="timeline-gutter"></div>${heads}</div><div class="timeline-grid timeline-allday-row"><div class="timeline-gutter">All day</div>${allDay}</div></div><div class="timeline-grid timeline-hours"><div class="timeline-gutter timeline-hour-labels">${hours}</div>${cols}</div></div></div>${mode==="week"?'<p class="timeline-hint">Swipe across to see the whole week. Scroll down for later hours.</p>':""}`;
@@ -329,11 +362,11 @@ function renderSchedule(mode){
 }
 setInterval(updateNowLine,30000);
 document.addEventListener("visibilitychange",()=>{if(!document.hidden)updateNowLine()});
-function renderCalendar(){if(!accessToken)return;if(searchRange){renderSearch();return}const title=$("#calendarRangeTitle");if(calendarMode==="month"){title.textContent=calendarCursor.toLocaleDateString(undefined,{month:"long",year:"numeric"});renderMonth()}else if(calendarMode==="week"){const s=startOfWeek(calendarCursor),e=shiftDate(s,6);title.textContent=`${s.toLocaleDateString(undefined,{month:"short",day:"numeric"})} – ${e.toLocaleDateString(undefined,{month:"short",day:"numeric",year:"numeric"})}`;renderSchedule("week")}else{title.textContent=calendarCursor.toLocaleDateString(undefined,{weekday:"long",month:"long",day:"numeric",year:"numeric"});renderSchedule("day")}}
+function renderCalendar(){if(!accessToken)return;rebuildVisibleConflicts();updateConflictSummary();if(searchRange){renderSearch();return}const title=$("#calendarRangeTitle");if(calendarMode==="month"){title.textContent=calendarCursor.toLocaleDateString(undefined,{month:"long",year:"numeric"});renderMonth()}else if(calendarMode==="week"){const s=startOfWeek(calendarCursor),e=shiftDate(s,6);title.textContent=`${s.toLocaleDateString(undefined,{month:"short",day:"numeric"})} – ${e.toLocaleDateString(undefined,{month:"short",day:"numeric",year:"numeric"})}`;renderSchedule("week")}else{title.textContent=calendarCursor.toLocaleDateString(undefined,{weekday:"long",month:"long",day:"numeric",year:"numeric"});renderSchedule("day")}}
 async function fetchCalendarEvents(){
  if(!accessToken||!gapiReady)return;
  const request=++calendarRequest, token=accessToken, grid=$("#calendarGrid");
- eventsLoaded=false;grid.innerHTML='<p class="calendar-loading">Loading your calendar…</p>';
+ eventsLoaded=false;$("#visibleConflictSummary").hidden=true;grid.innerHTML='<p class="calendar-loading">Loading your calendar…</p>';
  try{
  let start,end;
  if(searchRange){[start,end]=viewBounds()}else if(calendarMode==="month"){start=startOfWeek(monthStart(calendarCursor));end=shiftDate(start,42)}
@@ -364,7 +397,57 @@ function recurrenceRule(){
  return rule;
 }
 function canDelete(event){return canEdit(event)&&event.organizer?.self!==false}
-function setEventBusy(busy){$("#saveEventBtn").disabled=busy;$("#closeEventDialog").disabled=busy;$("#deleteEventBtn").disabled=busy;$("#deleteSeriesBtn").disabled=busy}
+// Check against live Google Calendar data, not the currently displayed month/filter.
+let scheduleCheckVersion=0;
+function clearScheduleCheck(){scheduleCheckVersion++;$("#scheduleCheckStatus").textContent="";$("#scheduleConflictList").innerHTML=""}
+function formSchedule(t=formTimes(),plan=t.allDay?emptyTravel():readTravelForm()){
+ const start=new Date(t.date+"T"+(t.allDay?"00:00":t.start)+":00"),end=t.allDay?shiftDate(new Date(t.endDate+"T00:00:00"),1):new Date(t.endDate+"T"+t.end+":00");
+ if(!Number.isFinite(start.getTime())||!Number.isFinite(end.getTime())||end<=start)throw new Error("Choose a valid start and end time first.");
+ return [{title:"Main event",start,end},...(!t.allDay?travelBlocks(start,end,plan):[])];
+}
+function conflictCalendars(destination){return [...new Set([destination,...calendars.map(c=>c.id)])].filter(Boolean)}
+function scheduleConflictMatches(events,segments,existing,destination){
+ return events.filter(e=>{
+ if(!e.start||e.status==="cancelled"||e.attendees?.some(a=>a.self&&a.responseStatus==="declined"))return false;
+ if(existing&&e._calendarId===destination&&(e.id===existing.id||eventPrivate(e)[BLOCK_PARENT]===existing.id))return false;
+ // Linked reminder entries may be available in Google, but still occupy planned travel time.
+ return e.transparency!=="transparent"||isTravelBlock(e);
+ }).map(event=>{
+ const overlaps=segments.filter(s=>eventStart(event)<s.end&&eventEnd(event)>s.start);
+ return {event,overlaps};
+ }).filter(x=>x.overlaps.length);
+}
+async function checkSchedule(segments,existing,destination){
+ const start=new Date(Math.min(...segments.map(s=>s.start.getTime()))),end=new Date(Math.max(...segments.map(s=>s.end.getTime())));
+ const results=await Promise.all(conflictCalendars(destination).map(async calendarId=>{
+ try{const events=[];let pageToken;do{
+ const response=await calendarClient().events.list({calendarId,timeMin:start.toISOString(),timeMax:end.toISOString(),singleEvents:true,showDeleted:false,maxResults:250,...(pageToken?{pageToken}:{})});
+ events.push(...(response.result.items||[]).map(e=>({...e,_calendarId:calendarId})));pageToken=response.result.nextPageToken;
+ }while(pageToken);return {events}}
+ catch(err){return {events:[],error:calendarId}}
+ }));
+ const failures=results.filter(r=>r.error).length;
+ return {conflicts:scheduleConflictMatches(results.flatMap(r=>r.events),segments,existing,destination),failures,checked:results.length-failures};
+}
+function scheduleCheckText(result,recurring=false){
+ const count=result.conflicts.length;
+ return (count?count+" scheduling conflict"+(count===1?"":"s")+" found.":!result.checked?"Availability could not be verified.":result.failures?"No conflicts found in the calendars that responded.":"No scheduling conflicts found.")+" "+(result.failures?result.failures+" calendar(s) could not be checked. ":"")+(recurring?"Only the first occurrence was checked. ":"")+(result.checked?result.checked+" owned calendar(s) checked.":"");
+}
+function displayScheduleCheck(result,recurring=false){
+ $("#scheduleCheckStatus").textContent=scheduleCheckText(result,recurring);
+ $("#scheduleConflictList").innerHTML=result.conflicts.map(({event,overlaps})=>`<li><strong>${safe(event.summary||"(No title)")}</strong><small>${safe(calendarName(event))} · ${safe(detailsTime(event))}</small><small>Overlaps: ${safe(overlaps.map(s=>s.title).join(", "))}</small></li>`).join("");
+}
+async function checkScheduleButton(){
+ if(!accessToken||$("#saveEventBtn").disabled)return;
+ const existing=editEvent,destination=existing?eventCalendarId(existing):$("#eventCalendar").value||defaultEventCalendar();
+ let segments;try{segments=formSchedule()}catch(err){$("#scheduleCheckStatus").textContent=err.message;return}
+ const version=++scheduleCheckVersion;setEventBusy(true);$("#scheduleConflictList").innerHTML="";$("#scheduleCheckStatus").textContent="Checking your calendars…";
+ try{const result=await checkSchedule(segments,existing,destination);
+ if(version===scheduleCheckVersion)displayScheduleCheck(result,!existing&&$("#eventRepeat").value!=="none")}
+ catch(err){if(version===scheduleCheckVersion)$("#scheduleCheckStatus").textContent="Could not check availability. "+googleErrorText(err)}
+ finally{setEventBusy(false)}
+}
+function setEventBusy(busy){$("#checkScheduleBtn").disabled=busy;$("#saveEventBtn").disabled=busy;$("#closeEventDialog").disabled=busy;$("#deleteEventBtn").disabled=busy;$("#deleteSeriesBtn").disabled=busy}
 async function deleteEvent(series=false){
  const event=editEvent;if(!accessToken||!event||!canDelete(event)||$("#saveEventBtn").disabled)return;
  const target=series?event.recurringEventId:event.id;if(!target)return;
@@ -377,7 +460,7 @@ async function deleteEvent(series=false){
 }
 function openEventDialog(date=selectedDate,event=null){
  if(!accessToken||event&&!canEdit(event))return;
- editEvent=event;$("#eventForm").reset();$("#eventCalendar").value=event?eventCalendarId(event):defaultEventCalendar();$("#eventCalendar").disabled=!!event;$("#eventDialogTitle").textContent=event?"Edit event":"New event";$("#saveEventBtn").textContent=event?"Save changes":"Save to Google Calendar";
+ editEvent=event;$("#eventForm").reset();clearScheduleCheck();$("#eventCalendar").value=event?eventCalendarId(event):defaultEventCalendar();$("#eventCalendar").disabled=!!event;$("#eventDialogTitle").textContent=event?"Edit event":"New event";$("#saveEventBtn").textContent=event?"Save changes":"Save to Google Calendar";
  $("#eventEditNote").textContent=event?.recurringEventId?"Changes apply to this occurrence only.":event?.attendees?.length?"This event has guests. Changes may affect their calendars.":"";
  $("#eventTitle").value=event?.summary||"";$("#eventLocation").value=event?.location||"";$("#eventDescription").value=event?.description||"";
  $("#eventDate").value=event?eventDate(event):dateKey(date);
@@ -408,7 +491,7 @@ $("#exitSearchBtn").addEventListener("click",()=>{searchRange=null;setSearchMode
 $("#calendarExportBtn").addEventListener("click",exportCSV);
 $("#calendarPrintBtn").addEventListener("click",printSchedule);
 $("#searchFrom").value=dateKey(shiftDate(new Date(),-180));$("#searchTo").value=dateKey(shiftDate(new Date(),185));updateCalendarSelectors();
-$("#connectCalendarBtn").addEventListener("click",connectCalendar);$("#refreshCalendarBtn").addEventListener("click",()=>accessToken?fetchCalendarEvents():connectCalendar());$("#disconnectCalendarBtn").addEventListener("click",()=>{if(accessToken&&window.google?.accounts?.oauth2)window.google.accounts.oauth2.revoke(accessToken,()=>{});accessToken=null;driveToken=null;driveExpires=0;calendarRequest++;calendarListAllowed=false;calendarListReady=false;calendars=[{id:"primary",name:"Primary calendar"}];activeCalendar="primary";eventsLoaded=false;searchRange=null;setSearchMode(false);updateCalendarSelectors();localStorage.removeItem(GOOGLE_SESSION_KEY);if(window.gapi?.client)window.gapi.client.setToken(null);calendarEvents=[];$("#calendarGrid").innerHTML='<p class="calendar-loading">Connect Google Calendar to load your schedule.</p>';setCalendarStatus("Not connected. Sign in to display your calendar.")});
+$("#connectCalendarBtn").addEventListener("click",connectCalendar);$("#refreshCalendarBtn").addEventListener("click",()=>accessToken?fetchCalendarEvents():connectCalendar());$("#disconnectCalendarBtn").addEventListener("click",()=>{if(accessToken&&window.google?.accounts?.oauth2)window.google.accounts.oauth2.revoke(accessToken,()=>{});accessToken=null;driveToken=null;driveExpires=0;calendarRequest++;calendarListAllowed=false;calendarListReady=false;calendars=[{id:"primary",name:"Primary calendar"}];activeCalendar="primary";eventsLoaded=false;searchRange=null;setSearchMode(false);updateCalendarSelectors();localStorage.removeItem(GOOGLE_SESSION_KEY);if(window.gapi?.client)window.gapi.client.setToken(null);calendarEvents=[];visibleConflictIndex.clear();$("#visibleConflictSummary").hidden=true;$("#calendarGrid").innerHTML='<p class="calendar-loading">Connect Google Calendar to load your schedule.</p>';setCalendarStatus("Not connected. Sign in to display your calendar.")});
 $$("[data-calendar-mode]").forEach(b=>b.addEventListener("click",()=>{calendarMode=b.dataset.calendarMode;calendarCursor=new Date(selectedDate);monthShowAll=false;$$("[data-calendar-mode]").forEach(x=>x.classList.toggle("active",x===b));fetchCalendarEvents()}));
 $("#calendarPrev").addEventListener("click",()=>{calendarCursor=calendarMode==="month"?new Date(calendarCursor.getFullYear(),calendarCursor.getMonth()-1,1):shiftDate(calendarCursor,calendarMode==="week"?-7:-1);selectedDate=new Date(calendarCursor);monthShowAll=false;fetchCalendarEvents()});
 $("#calendarNext").addEventListener("click",()=>{calendarCursor=calendarMode==="month"?new Date(calendarCursor.getFullYear(),calendarCursor.getMonth()+1,1):shiftDate(calendarCursor,calendarMode==="week"?7:1);selectedDate=new Date(calendarCursor);monthShowAll=false;fetchCalendarEvents()});
@@ -429,7 +512,7 @@ $("#calendarGrid").addEventListener("click",e=>{
 });
 $("#addCalendarEventBtn").addEventListener("click",()=>openEventDialog(selectedDate));
 $("#eventAllDay").addEventListener("change",()=>{syncTimeFields();updateTravelPreview()});
-$("#eventForm").addEventListener("input",updateTravelPreview);$("#eventForm").addEventListener("change",updateTravelPreview);
+$("#eventForm").addEventListener("input",()=>{updateTravelPreview();clearScheduleCheck()});$("#eventForm").addEventListener("change",()=>{updateTravelPreview();clearScheduleCheck()});$("#checkScheduleBtn").addEventListener("click",checkScheduleButton);
 $("#addEventTask").addEventListener("click",addEventTask);
 $("#eventTaskInput").addEventListener("keydown",e=>{if(e.key==="Enter"){e.preventDefault();addEventTask()}});
 $("#eventTaskList").addEventListener("change",e=>{if(e.target.matches("[data-task-check]")){const i=Number(e.target.dataset.taskCheck);eventTasks[i].done=e.target.checked;renderEventTasks()}});
@@ -463,14 +546,24 @@ $("#eventForm").addEventListener("submit",async e=>{
  else{const start=new Date(t.date+"T"+t.start+":00"),end=new Date(t.endDate+"T"+t.end+":00");if(!(end>start)){alert("The end must be after the start.");return}resource.start={dateTime:start.toISOString()};resource.end={dateTime:end.toISOString()}}
  }
  if(recurrence){resource.recurrence=[recurrence];if(!t.allDay){const zone=Intl.DateTimeFormat().resolvedOptions().timeZone||"UTC";resource.start.timeZone=zone;resource.end.timeZone=zone}}
- const btn=$("#saveEventBtn");if(btn.disabled)return;setEventBusy(true);btn.textContent="Saving…";
+ const btn=$("#saveEventBtn");if(btn.disabled)return;
+ let plan,segments;try{plan=t.allDay?emptyTravel():readTravelForm();segments=formSchedule(t,plan)}catch(err){alert(err.message);return}
+ const checkVersion=++scheduleCheckVersion;
+ setEventBusy(true);btn.textContent="Checking schedule…";$("#scheduleCheckStatus").textContent="Checking your calendars…";$("#scheduleConflictList").innerHTML="";
  try{
+ const availability=await checkSchedule(segments,existing,destination);
+ if(checkVersion!==scheduleCheckVersion){$("#scheduleCheckStatus").textContent="Details changed. Check again or save to recheck.";return}
+ displayScheduleCheck(availability,!!recurrence);
+ if(availability.conflicts.length||availability.failures){
+ const names=availability.conflicts.slice(0,5).map(x=>x.event.summary||"(No title)").join(", ");
+ if(!confirm(scheduleCheckText(availability,!!recurrence)+(names?"\n\nConflicts: "+names:"")+"\n\nSave anyway?"))return;
+ }
+ btn.textContent="Saving…";
  if(attachmentsDirty){resource.attachments=await mergeAttachments(existing);if(resource.attachments.length>MAX_ATTACHMENTS)throw new Error("Maximum 25 attachments per event.")}
  const attachmentFlag=attachmentsDirty?{supportsAttachments:true}:{};
  let saved;
  if(existing){saved=await calendarClient().events.patch({calendarId:eventCalendarId(existing),eventId:existing.id,resource,...attachmentFlag,...(existing.attendees?.length?{sendUpdates:"all"}:{})})}
  else{saved=await calendarClient().events.insert({calendarId:destination,resource,...attachmentFlag})}
- const plan=$("#eventAllDay").checked?emptyTravel():readTravelForm();
  if(plan.reserve||Object.keys(plan.alerts||{}).length||existing){
  try{const parent=saved?.result?.id?saved.result:existing?(await calendarClient().events.get({calendarId:destination,eventId:existing.id})).result:null;if(!parent?.id){if(plan.reserve||Object.keys(plan.alerts||{}).length||readTravel(existing).reserve||Object.keys(readTravel(existing).alerts||{}).length)throw new Error("No event ID returned")}else await syncTravelBlocks(destination,parent,plan)}
  catch(err){alert("Your event was saved, but linked blocks or buffer alerts may be incomplete. Edit and save the original event again to retry. "+googleErrorText(err))}
