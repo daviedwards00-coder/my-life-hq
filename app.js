@@ -37,11 +37,16 @@ async function loadOwnedCalendars(){
  else{$("#multiCalendarStatus").textContent="Enable multiple calendars to see your other owned calendars."}
  updateCalendarSelectors();
 }
+function updateOptionsSummary(){
+ const name=activeCalendar==="__all__"?"All owned calendars":calendars.find(c=>c.id===activeCalendar)?.name||"Primary calendar";
+ const filter=categoryFilter==="uncategorized"?"Uncategorized":categoryFilter.startsWith("cat:")?categoryFilter.slice(4):"";
+ $("#calendarOptionsSummary").textContent=[name,filter,searchRange?"Search active":""].filter(Boolean).join(" · ");
+}
 function updateCalendarSelectors(){
  const markup=calendars.map(c=>`<option value="${safe(c.id)}">${safe(c.name)}</option>`).join("");
  $("#calendarSelector").innerHTML=(calendars.length>1?'<option value="__all__">All owned calendars</option>':"")+markup;
  $("#calendarSelector").value=activeCalendar;$("#eventCalendar").innerHTML=markup;
- $("#enableMultiCalendarBtn").hidden=calendarListReady;
+ $("#enableMultiCalendarBtn").hidden=calendarListReady;updateOptionsSummary();
 }
 function enableMultipleCalendars(){if(!accessToken||!tokenClient){connectCalendar();return}setCalendarStatus("Opening Google authorization…",true);tokenClient.requestAccessToken({scope:SCOPES+" "+LIST_SCOPE,prompt:"consent"})}
 function chosenCalendars(){return activeCalendar==="__all__"?calendars:calendars.filter(c=>c.id===activeCalendar)}
@@ -50,8 +55,8 @@ function eventKey(event){return JSON.stringify([event._calendarId||"primary",eve
 function eventCalendarId(event){return event?._calendarId||"primary"}
 function defaultEventCalendar(){return activeCalendar==="__all__"?"primary":activeCalendar}
 function matchesCategory(e){return categoryFilter==="all"||categoryFilter==="uncategorized"&&!eventCategory(e)||categoryFilter.startsWith("cat:")&&eventCategory(e)===categoryFilter.slice(4)}
-function updateCategoryFilter(){const options=[...new Set([...savedCategories(),...calendarEvents.map(eventCategory)].filter(Boolean))].sort((a,b)=>a.localeCompare(b));$("#eventCategoryFilter").innerHTML='<option value="all">All categories</option><option value="uncategorized">Uncategorized</option>'+options.map(c=>`<option value="cat:${safe(c)}">${safe(c)}</option>`).join("");if(categoryFilter.startsWith("cat:")&&!options.includes(categoryFilter.slice(4)))categoryFilter="all";$("#eventCategoryFilter").value=categoryFilter}
-function setSearchMode(on){$("#exitSearchBtn").hidden=!on;$("#calendarNavigation").hidden=on;$("#calendarModeSwitch").hidden=on}
+function updateCategoryFilter(){const options=[...new Set([...savedCategories(),...calendarEvents.map(eventCategory)].filter(Boolean))].sort((a,b)=>a.localeCompare(b));$("#eventCategoryFilter").innerHTML='<option value="all">All categories</option><option value="uncategorized">Uncategorized</option>'+options.map(c=>`<option value="cat:${safe(c)}">${safe(c)}</option>`).join("");if(categoryFilter.startsWith("cat:")&&!options.includes(categoryFilter.slice(4)))categoryFilter="all";$("#eventCategoryFilter").value=categoryFilter;updateOptionsSummary()}
+function setSearchMode(on){$("#exitSearchBtn").hidden=!on;$("#calendarNavigation").hidden=on;$("#calendarModeSwitch").hidden=on;updateOptionsSummary()}
 function renderSearch(){const items=calendarEvents.filter(matchesCategory).sort((a,b)=>eventStart(a)-eventStart(b));$("#calendarRangeTitle").textContent="Search results";$("#calendarGrid").innerHTML=`<div class="search-results"><div class="month-agenda-title"><h3>${items.length} match${items.length===1?"":"es"}</h3><span>${safe(searchRange.from)} – ${safe(searchRange.to)}</span></div>${items.length?items.map(e=>`<section class="agenda-day"><strong class="search-date">${safe(eventStart(e).toLocaleDateString(undefined,{weekday:"short",month:"short",day:"numeric",year:"numeric"}))}</strong>${eventMarkup(e)}</section>`).join(""):'<p class="calendar-loading">No matching events found.</p>'}</div>`}
 function viewBounds(){if(searchRange)return [new Date(searchRange.from+"T00:00:00"),shiftDate(new Date(searchRange.to+"T00:00:00"),1)];if(calendarMode==="month"){const first=monthStart(calendarCursor);return [first,new Date(first.getFullYear(),first.getMonth()+1,1)]}const start=calendarMode==="week"?startOfWeek(calendarCursor):new Date(calendarCursor.getFullYear(),calendarCursor.getMonth(),calendarCursor.getDate());return [start,shiftDate(start,calendarMode==="week"?7:1)]}
 function exportEvents(){const [start,end]=viewBounds();return calendarEvents.filter(e=>e.start&&matchesCategory(e)&&eventStart(e)<end&&(eventEnd(e)>start||eventStart(e)>=start)).sort((a,b)=>eventStart(a)-eventStart(b))}
@@ -215,9 +220,9 @@ function duplicateEvent(source){
  $("#eventEditNote").textContent="Choose the new date. This copies event details, checklist (unchecked), reminders and attachment links, but not guests or the repeat schedule.";
 }
 $("#enableMultiCalendarBtn").addEventListener("click",enableMultipleCalendars);
-$("#calendarSelector").addEventListener("change",()=>{activeCalendar=$("#calendarSelector").value;localStorage.setItem(ACTIVE_CAL_KEY,activeCalendar);fetchCalendarEvents()});
-$("#eventCategoryFilter").addEventListener("change",()=>{categoryFilter=$("#eventCategoryFilter").value;if(eventsLoaded)renderCalendar()});
-$("#calendarSearchForm").addEventListener("submit",e=>{e.preventDefault();if(!accessToken){alert("Connect Google Calendar first.");return}const from=$("#searchFrom").value,to=$("#searchTo").value,query=$("#calendarSearchInput").value.trim();if(!from||!to||to<from||Date.parse(to)-Date.parse(from)>730*86400000){alert("Choose a valid search range of at most two years.");return}searchRange={from,to,query};setSearchMode(true);fetchCalendarEvents()});
+$("#calendarSelector").addEventListener("change",()=>{activeCalendar=$("#calendarSelector").value;localStorage.setItem(ACTIVE_CAL_KEY,activeCalendar);updateOptionsSummary();$("#calendarOptions").open=false;fetchCalendarEvents()});
+$("#eventCategoryFilter").addEventListener("change",()=>{categoryFilter=$("#eventCategoryFilter").value;updateOptionsSummary();$("#calendarOptions").open=false;if(eventsLoaded)renderCalendar()});
+$("#calendarSearchForm").addEventListener("submit",e=>{e.preventDefault();if(!accessToken){alert("Connect Google Calendar first.");return}const from=$("#searchFrom").value,to=$("#searchTo").value,query=$("#calendarSearchInput").value.trim();if(!from||!to||to<from||Date.parse(to)-Date.parse(from)>730*86400000){alert("Choose a valid search range of at most two years.");return}searchRange={from,to,query};setSearchMode(true);$("#calendarOptions").open=false;fetchCalendarEvents()});
 $("#exitSearchBtn").addEventListener("click",()=>{searchRange=null;setSearchMode(false);fetchCalendarEvents()});
 $("#calendarExportBtn").addEventListener("click",exportCSV);
 $("#calendarPrintBtn").addEventListener("click",printSchedule);
