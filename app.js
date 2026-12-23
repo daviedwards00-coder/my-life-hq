@@ -9,7 +9,7 @@ const SCOPES="https://www.googleapis.com/auth/calendar.events.owned";
 const LIST_SCOPE="https://www.googleapis.com/auth/calendar.calendarlist.readonly", MULTI_PREF="myLifeHQ.multiCalendar.v1", ACTIVE_CAL_KEY="myLifeHQ.activeCalendar.v1";
 let calendarListAllowed=false, calendarListReady=false, calendars=[{id:"primary",name:"Primary calendar"}], activeCalendar="primary", categoryFilter="all", searchRange=null, eventsLoaded=false;
 let calendarEvents=[], editEvent=null, editSnapshot=null, lastFormStart="", monthShowAll=false, calendarRequest=0;
-const save=()=>localStorage.setItem(KEY,JSON.stringify(data));
+const save=()=>{localStorage.setItem(KEY,JSON.stringify(data));notificationTaskChange()};
 const safe=s=>String(s||"").replace(/[&<>"']/g,c=>({"&":"&amp;","<":"&lt;",">":"&gt;",'"':"&quot;","'":"&#39;"}[c]));
 const dateKey=d=>`${d.getFullYear()}-${String(d.getMonth()+1).padStart(2,"0")}-${String(d.getDate()).padStart(2,"0")}`;
 const dateLabel=d=>d?new Date(d+"T12:00:00").toLocaleDateString(undefined,{month:"short",day:"numeric"}):"";
@@ -374,7 +374,7 @@ async function fetchCalendarEvents(){
  else{start=new Date(calendarCursor.getFullYear(),calendarCursor.getMonth(),calendarCursor.getDate());end=shiftDate(start,1)}
  let items=[];
  for(const calendar of chosenCalendars()){let pageToken;do{const response=await calendarClient().events.list({calendarId:calendar.id,timeMin:start.toISOString(),timeMax:end.toISOString(),maxResults:250,orderBy:"startTime",singleEvents:true,...(searchRange?.query?{q:searchRange.query}:{}),...(pageToken?{pageToken}:{})});if(request!==calendarRequest||accessToken!==token)return;items.push(...(response.result.items||[]).filter(e=>e.start&&e.status!=="cancelled").map(e=>({...e,_calendarId:calendar.id,_calendarName:calendar.name})));pageToken=response.result.nextPageToken}while(pageToken)}
- calendarEvents=items;eventsLoaded=true;refreshCategories();updateCategoryFilter();setCalendarStatus("Connected to Google Calendar.",true);renderCalendar();
+ calendarEvents=items;eventsLoaded=true;refreshCategories();updateCategoryFilter();setCalendarStatus("Connected to Google Calendar.",true);renderCalendar();queueNotificationSync();
  }catch(err){if(request!==calendarRequest||accessToken!==token)return;const detail=googleErrorText(err);const unauthorized=Number(err?.status||err?.result?.error?.code)===401;if(unauthorized){accessToken=null;localStorage.removeItem(GOOGLE_SESSION_KEY);window.gapi.client.setToken(null)}grid.innerHTML=`<p class="calendar-error">${safe(detail)}. ${unauthorized?"Reconnect Google Calendar.":"Try refreshing your calendar."}</p>`;setCalendarStatus(`Calendar load failed: ${detail}`,!unauthorized)}
 }
 function syncTimeFields(){const allDay=$("#eventAllDay").checked;$("#eventTimeFields").hidden=allDay;$("#eventStart").required=!allDay;$("#eventEnd").required=!allDay}
@@ -454,7 +454,7 @@ async function deleteEvent(series=false){
  const detail=series?"Delete the entire repeating series (all past and future occurrences)":event.recurringEventId?"Delete only this occurrence":"Delete this event";
  if(!confirm(detail+' of "'+(event.summary||"Untitled event")+'"? This removes it from Google Calendar.'+(event.attendees?.length?" Guests will be notified.":"")))return;
  setEventBusy(true);const button=$(series?"#deleteSeriesBtn":"#deleteEventBtn");const old=button.textContent;button.textContent="Deleting…";
- try{await calendarClient().events.delete({calendarId:eventCalendarId(event),eventId:target,sendUpdates:"all"});try{await removeRelatedTravelBlocks(eventCalendarId(event),event,series)}catch(err){alert("The event was deleted, but some linked travel blocks may remain in Google Calendar. Remove those blocks manually: "+googleErrorText(err))}$("#eventDialog").close();editEvent=null;await fetchCalendarEvents()}
+ try{await calendarClient().events.delete({calendarId:eventCalendarId(event),eventId:target,sendUpdates:"all"});try{await removeRelatedTravelBlocks(eventCalendarId(event),event,series)}catch(err){alert("The event was deleted, but some linked travel blocks may remain in Google Calendar. Remove those blocks manually: "+googleErrorText(err))}$("#eventDialog").close();editEvent=null;await fetchCalendarEvents();queueNotificationSync(true)}
  catch(err){alert("Could not delete the event: "+googleErrorText(err))}
  finally{button.textContent=old;setEventBusy(false)}
 }
@@ -569,10 +569,174 @@ $("#eventForm").addEventListener("submit",async e=>{
  catch(err){alert("Your event was saved, but linked blocks or buffer alerts may be incomplete. Edit and save the original event again to retry. "+googleErrorText(err))}
  }
  rememberCategory($("#eventCategory").value.trim().slice(0,80));if(!existing&&activeCalendar!=="__all__"&&$("#eventCalendar").value&&$("#eventCalendar").value!==activeCalendar){activeCalendar=$("#eventCalendar").value;localStorage.setItem(ACTIVE_CAL_KEY,activeCalendar);updateCalendarSelectors()}
- $("#eventDialog").close();e.target.reset();editEvent=null;syncTimeFields();if(!existing&&searchRange){searchRange=null;setSearchMode(false)}calendarCursor=new Date(t.date+"T12:00:00");selectedDate=new Date(calendarCursor);await fetchCalendarEvents()
+ $("#eventDialog").close();e.target.reset();editEvent=null;syncTimeFields();if(!existing&&searchRange){searchRange=null;setSearchMode(false)}calendarCursor=new Date(t.date+"T12:00:00");selectedDate=new Date(calendarCursor);await fetchCalendarEvents();queueNotificationSync(true)
  }catch(err){alert("Could not save the event: "+googleErrorText(err))}
  finally{setEventBusy(false);btn.textContent=existing?"Save changes":"Save to Google Calendar"}
 });
 $("#closeEventDialog").addEventListener("click",()=>$("#eventDialog").close());
+// Private Web Push settings. Credentials are entered on-device, never in GitHub.
+const PUSH_PREF_KEY="myLifeHQ.push.v1";
+const pushDefaults=()=>({url:"",secret:"",publicKey:"",enabled:false,events:true,buffers:true,autoBuffers:false,tasks:true,daily:true,taskSummary:true,taskTime:"09:00",dailyTime:"07:00",taskSummaryTime:"07:15",lastSync:0,lastCount:0});
+let pushPrefs=pushDefaults(),pushRegistration=null,pushSyncTimer=null,pushSyncRunning=false,pushSyncAgain=false,pushBusy=false,pushTaskFingerprint=JSON.stringify(data.tasks);
+try{pushPrefs={...pushDefaults(),...JSON.parse(localStorage.getItem(PUSH_PREF_KEY)||"{}")}}catch{}
+const pushPersist=()=>localStorage.setItem(PUSH_PREF_KEY,JSON.stringify(pushPrefs));
+function validPushUrl(value){try{const u=new URL(value.trim());return u.protocol==="https:"&&u.hostname.endsWith(".workers.dev")&&!u.username&&!u.password&&!u.port&&u.pathname==="/"&&!u.search&&!u.hash?u.origin:""}catch{return ""}}
+function pushStatus(message){$("#pushStatus").textContent=message}
+function renderPushSettings(){
+ $("#pushWorkerUrl").value=pushPrefs.url;$("#pushSecret").value=pushPrefs.secret;
+ for(const [key,id] of Object.entries({events:"pushEvents",buffers:"pushBuffers",autoBuffers:"pushAutoBuffers",tasks:"pushTasks",daily:"pushDaily",taskSummary:"pushTaskSummary"}))$("#"+id).checked=!!pushPrefs[key];
+ for(const [key,id] of Object.entries({taskTime:"pushTaskTime",dailyTime:"pushDailyTime",taskSummaryTime:"pushTaskSummaryTime"}))$("#"+id).value=pushPrefs[key];
+ updatePushButtons();
+}
+function updatePushButtons(){
+ $("#pushConnectBtn").disabled=pushBusy||pushPrefs.enabled;
+ $("#pushWorkerUrl").disabled=pushBusy||pushPrefs.enabled;$("#pushSecret").disabled=pushBusy||pushPrefs.enabled;
+ $("#pushEnableBtn").disabled=pushBusy||!pushPrefs.publicKey||pushPrefs.enabled||!pushRegistration;
+ $("#pushTestBtn").disabled=pushBusy||!pushPrefs.enabled;$("#pushSyncBtn").disabled=pushBusy||pushSyncRunning||!pushPrefs.enabled;$("#pushDisableBtn").disabled=pushBusy||pushSyncRunning||!pushPrefs.enabled;
+ $("#pushConnectionState").textContent=pushPrefs.enabled?"Notifications enabled on this device":pushPrefs.publicKey?"Service connected. Enable notifications on your iPhone.":"Not connected";
+ $("#pushLastSync").textContent=pushPrefs.lastSync?"Last synced "+new Date(pushPrefs.lastSync).toLocaleString()+" · "+pushPrefs.lastCount+" reminder(s) scheduled.":"No notification schedule synced yet.";
+}
+async function pushApi(path,body={},config=pushPrefs){
+ const url=validPushUrl(config.url);if(!url||typeof config.secret!=="string"||config.secret.length<32)throw Error("Enter your Worker URL and private pairing key.");
+ const response=await fetch(url+path,{method:"POST",headers:{"Content-Type":"application/json",Authorization:"Bearer "+config.secret},body:JSON.stringify(body),cache:"no-store"});
+ let result;try{result=await response.json()}catch{throw Error("Worker did not return a valid response. Check that you deployed the notification code.")}
+ if(!response.ok)throw Error(result.error||"Notification service returned "+response.status);
+ return result;
+}
+function pushSupported(){return !!(navigator.serviceWorker&&typeof PushManager!=="undefined"&&typeof Notification!=="undefined")}
+function pushPublicKey(value){return Uint8Array.from(atob(value.replace(/-/g,"+").replace(/_/g,"/")),c=>c.charCodeAt(0))}
+async function connectPushService(){
+ if(pushBusy||pushPrefs.enabled)return;
+ const config={url:validPushUrl($("#pushWorkerUrl").value),secret:$("#pushSecret").value.trim()};
+ if(!config.url||config.secret.length<32){pushStatus("Enter the full HTTPS workers.dev URL and the private pairing key (at least 32 characters).");return}
+ pushBusy=true;updatePushButtons();pushStatus("Connecting to your private Worker…");
+ try{const result=await pushApi("/setup",{},config);if(pushPublicKey(result.publicKey).length!==65)throw Error("Invalid public key from Worker.");
+ pushPrefs={...pushPrefs,...config,publicKey:result.publicKey,enabled:false};pushPersist();
+ pushStatus(pushSupported()?"Service connected. Tap Enable on this device next.":"Service connected. Open My Life HQ from your iPhone Home Screen to enable notifications.");
+ }catch(err){pushStatus(err.message)}
+ finally{pushBusy=false;updatePushButtons()}
+}
+async function enablePushDevice(){
+ if(pushBusy||pushPrefs.enabled||!pushPrefs.publicKey)return;
+ if(!pushSupported()||!pushRegistration){pushStatus("Open My Life HQ from your iPhone Home Screen (iOS 16.4 or later), then try again.");return}
+ pushBusy=true;updatePushButtons();pushStatus("Waiting for notification permission…");
+ try{
+ // Call subscribe directly from the button gesture so iOS can display its permission prompt.
+ const subscription=await pushRegistration.pushManager.subscribe({userVisibleOnly:true,applicationServerKey:pushPublicKey(pushPrefs.publicKey)});
+ await pushApi("/subscribe",{subscription:subscription.toJSON()});pushPrefs.enabled=true;pushPersist();
+ pushStatus("Notifications enabled. Syncing your reminders…");queueNotificationSync(true);
+ }catch(err){pushStatus("Could not enable notifications: "+err.message+". Check iPhone notification permission and Home Screen installation.")}
+ finally{pushBusy=false;updatePushButtons()}
+}
+async function testPushDevice(){
+ if(pushBusy||!pushPrefs.enabled)return;pushBusy=true;updatePushButtons();pushStatus("Sending a test notification…");
+ try{await pushApi("/test");pushStatus("Test accepted by the push service. Look for a My Life HQ notification on your iPhone.")}
+ catch(err){pushStatus(err.message)}finally{pushBusy=false;updatePushButtons()}
+}
+async function disablePushDevice(){
+ if(pushBusy||pushSyncRunning||!pushPrefs.enabled)return;
+ if(!confirm("Turn off My Life HQ notifications and clear scheduled reminders on the server? Google Calendar reminders are unchanged."))return;
+ pushBusy=true;updatePushButtons();try{await pushApi("/disable");pushPrefs.enabled=false;pushPrefs.lastSync=0;pushPrefs.lastCount=0;pushPersist();
+ try{const sub=await pushRegistration?.pushManager.getSubscription();if(sub)await sub.unsubscribe()}catch{}
+ pushStatus("Notifications disabled and scheduled reminders cleared.");
+ }catch(err){pushStatus("Could not disable notifications: "+err.message)}finally{pushBusy=false;updatePushButtons()}
+}
+function savePushOptions(){
+ for(const [key,id] of Object.entries({events:"pushEvents",buffers:"pushBuffers",autoBuffers:"pushAutoBuffers",tasks:"pushTasks",daily:"pushDaily",taskSummary:"pushTaskSummary"}))pushPrefs[key]=$("#"+id).checked;
+ for(const [key,id] of Object.entries({taskTime:"pushTaskTime",dailyTime:"pushDailyTime",taskSummaryTime:"pushTaskSummaryTime"})){const value=$("#"+id).value;if(/^\d\d:\d\d$/.test(value))pushPrefs[key]=value;}
+ pushPersist();queueNotificationSync(true);
+}
+function notificationTaskChange(){
+ const fingerprint=JSON.stringify(data.tasks);if(fingerprint===pushTaskFingerprint)return;pushTaskFingerprint=fingerprint;queueNotificationSync(true);
+}
+function pushDayTime(day,time){const [h,m]=time.split(":").map(Number),d=new Date(day);d.setHours(h,m,0,0);return d}
+function popupMinutes(event,defaults=[]){
+ const reminders=event.reminders?.useDefault===false?(event.reminders.overrides||[]):defaults;
+ return [...new Set(reminders.filter(r=>r.method==="popup"&&Number.isInteger(Number(r.minutes))&&r.minutes>=0&&r.minutes<=40320).map(r=>Number(r.minutes)))];
+}
+function pushEventUsable(e){return e?.start&&e.status!=="cancelled"&&!e.attendees?.some(a=>a.self&&a.responseStatus==="declined")}
+function schedulePushJobs(events,tasks,prefs,now=new Date()){
+ const limit=shiftDate(now,14),jobs=new Map(),linked=new Set(events.filter(isTravelBlock).map(e=>JSON.stringify([eventCalendarId(e),eventPrivate(e)[BLOCK_PARENT],eventPrivate(e)[BLOCK_KIND]])));
+ const add=(id,due,title,body)=>{const stamp=due instanceof Date?due.getTime():due;if(Number.isFinite(stamp)&&stamp>=now.getTime()+15000&&stamp<=limit.getTime()){
+ const key=id+"|"+stamp;if(!jobs.has(key))jobs.set(key,{id:key,due:stamp,title:String(title).slice(0,160),body:String(body).slice(0,300)})}};
+ const timedBody=(name,start)=>name+" · "+start.toLocaleString(undefined,{weekday:"short",month:"short",day:"numeric",hour:"numeric",minute:"2-digit"});
+ for(const e of events.filter(pushEventUsable)){
+ const start=eventStart(e),name=e.summary||"Calendar event",id=eventKey(e),isBlock=isTravelBlock(e);
+ if(isBlock){
+ if(prefs.buffers){const minutes=popupMinutes(e,e._defaultReminders);if(!minutes.length&&prefs.autoBuffers)minutes.push(0);
+ for(const m of minutes)add("buffer:"+id,start.getTime()-m*60000,eventPrivate(e)[BLOCK_KIND]==="drive"?"Time to leave":"Buffer reminder",timedBody(name,start));}
+ continue;
+ }
+ if(prefs.events)for(const m of popupMinutes(e,e._defaultReminders))add("event:"+id,start.getTime()-m*60000,"Event reminder",e.start.date?name+" · "+e.start.date:timedBody(name,start));
+ if(prefs.buffers&&e.start.dateTime){
+ const plan=readTravel(e);for(const block of travelBlocks(start,eventEnd(e),plan)){
+ if(linked.has(JSON.stringify([eventCalendarId(e),e.id,block.kind])))continue;
+ const reminder=plan.alerts?.[block.kind],minutes=reminder?.method==="popup"?[Number(reminder.minutes)]:prefs.autoBuffers?[0]:[];
+ for(const m of minutes)add("plan:"+id+":"+block.kind,block.start.getTime()-m*60000,block.kind==="drive"?"Time to leave":"Buffer reminder",timedBody(block.title+" · "+name,block.start));
+ }}
+ }
+ const dayStart=new Date(now.getFullYear(),now.getMonth(),now.getDate()),open=tasks.filter(t=>!t.done);
+ if(prefs.tasks)for(const t of open.filter(t=>t.date)){
+ const day=new Date(t.date+"T00:00:00");add("task:"+t.id,pushDayTime(day,prefs.taskTime),"Task due today",t.title||"Untitled task");
+ }
+ for(let i=0;i<=14;i++){
+ const day=shiftDate(dayStart,i),key=dateKey(day),next=shiftDate(day,1),dueTasks=open.filter(t=>t.date&&t.date<=key),upcoming=open.filter(t=>t.date&&t.date>=key&&t.date<=dateKey(shiftDate(day,7)));
+ if(prefs.daily){
+ const dayEvents=events.filter(e=>pushEventUsable(e)&&!isTravelBlock(e)&&eventStart(e)<next&&eventEnd(e)>day).sort((a,b)=>eventStart(a)-eventStart(b));
+ const description=dayEvents.slice(0,3).map(e=>(e.start.date?"All day":timelineClock(eventStart(e)))+" "+(e.summary||"Event")).join(" · ");
+ add("daily:"+key,pushDayTime(day,prefs.dailyTime),"Today's schedule",dayEvents.length?(dayEvents.length+" event(s): "+description+(dueTasks.length?" · "+dueTasks.length+" due/overdue task(s)":"")):("No calendar events scheduled."+ (dueTasks.length?" "+dueTasks.length+" due/overdue task(s).":"")));
+ }
+ if(prefs.taskSummary)add("task-summary:"+key,pushDayTime(day,prefs.taskSummaryTime),"Upcoming tasks",upcoming.length?upcoming.length+" task(s) due in the next 7 days: "+upcoming.slice(0,4).map(t=>t.title).join(" · ")+(dueTasks.filter(t=>t.date<key).length?" · Overdue tasks: "+dueTasks.filter(t=>t.date<key).length:""):(dueTasks.length?dueTasks.length+" overdue task(s).":"No upcoming dated tasks."));
+ }
+ return [...jobs.values()].sort((a,b)=>a.due-b.due);
+}
+async function loadPushCalendarEvents(){
+ if(!accessToken||!gapiReady)throw Error("Connect Google Calendar to sync event and schedule notifications. Previously synced reminders are kept.");
+ if(calendarListAllowed&&!calendarListReady)throw Error("Could not load your owned calendars. Previously synced reminders are kept.");
+ const now=new Date(),start=shiftDate(now,-1),end=shiftDate(now,43);const events=[];
+ for(const calendar of calendars){let pageToken,defaults=[];do{
+ const response=await calendarClient().events.list({calendarId:calendar.id,timeMin:start.toISOString(),timeMax:end.toISOString(),singleEvents:true,showDeleted:false,maxResults:250,...(pageToken?{pageToken}:{})});
+ defaults=response.result.defaultReminders||defaults;
+ events.push(...(response.result.items||[]).map(e=>({...e,_calendarId:calendar.id,_defaultReminders:defaults})));pageToken=response.result.nextPageToken;
+ }while(pageToken)}
+ return events;
+}
+async function hashPushJob(job){const hash=await crypto.subtle.digest("SHA-256",new TextEncoder().encode(job.id));return {...job,id:[...new Uint8Array(hash)].map(x=>x.toString(16).padStart(2,"0")).join("")}}
+async function syncPushSchedule(){
+ if(!pushPrefs.enabled)return;if(pushSyncRunning){pushSyncAgain=true;return}
+ pushSyncRunning=true;updatePushButtons();pushStatus("Syncing notification schedule…");
+ try{
+ const snapshot={...pushPrefs},needsCalendar=snapshot.events||snapshot.buffers||snapshot.daily;
+ const events=needsCalendar?await loadPushCalendarEvents():[];
+ const jobs=schedulePushJobs(events,data.tasks,snapshot);
+ const selected=await Promise.all(jobs.slice(0,400).map(hashPushJob));
+ if(!pushPrefs.enabled)return;
+ const result=await pushApi("/sync",{jobs:selected},snapshot);pushPrefs.lastSync=Date.now();pushPrefs.lastCount=result.scheduled;pushPersist();
+ pushStatus("Synced "+result.scheduled+" reminder(s) for up to 14 days. "+(jobs.length>400?"Only the earliest 400 fit; reopen the app regularly. ":"")+"Keep opening My Life HQ to refresh the schedule.");
+ }catch(err){pushStatus("Notification schedule not updated: "+err.message)}
+ finally{pushSyncRunning=false;updatePushButtons();if(pushSyncAgain){pushSyncAgain=false;queueNotificationSync(true)}}
+}
+function queueNotificationSync(force=false){
+ if(!pushPrefs.enabled)return;if(!force&&Date.now()-pushPrefs.lastSync<300000)return;
+ if(pushSyncRunning){pushSyncAgain=true;return}
+ if(pushSyncTimer)clearTimeout(pushSyncTimer);
+ pushSyncTimer=setTimeout(()=>{pushSyncTimer=null;syncPushSchedule()},1000);
+}
+function openPushSettings(){
+ $("#settingsDialog").close();renderPushSettings();$("#pushDialog").showModal();
+}
+$("#openPushSettings").addEventListener("click",openPushSettings);
+$("#closePushDialog").addEventListener("click",()=>$("#pushDialog").close());
+$("#pushConnectBtn").addEventListener("click",connectPushService);
+$("#pushEnableBtn").addEventListener("click",enablePushDevice);
+$("#pushTestBtn").addEventListener("click",testPushDevice);
+$("#pushSyncBtn").addEventListener("click",()=>queueNotificationSync(true));
+$("#pushDisableBtn").addEventListener("click",disablePushDevice);
+$("#pushOptions").addEventListener("change",savePushOptions);
+if(navigator.serviceWorker)navigator.serviceWorker.ready.then(reg=>{pushRegistration=reg;updatePushButtons()}).catch(()=>{});
+document.addEventListener("visibilitychange",()=>{if(!document.hidden)queueNotificationSync()});
+setInterval(()=>queueNotificationSync(),15*60*1000);
+if(pushPrefs.enabled&&!pushPrefs.events&&!pushPrefs.buffers&&!pushPrefs.daily)queueNotificationSync();
+
 if('serviceWorker'in navigator&&location.protocol!=='file:'){navigator.serviceWorker.register('./sw.js').catch(()=>{})}
 render();const lastView=localStorage.getItem(VIEW_KEY);showView(["today","vision","tasks","calendar","notes"].includes(lastView)?lastView:"today",false);restoreCalendarSession();
