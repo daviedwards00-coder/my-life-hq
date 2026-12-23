@@ -13,13 +13,13 @@ const save=()=>{localStorage.setItem(KEY,JSON.stringify(data));reconcileTasks();
 const safe=s=>String(s||"").replace(/[&<>"']/g,c=>({"&":"&amp;","<":"&lt;",">":"&gt;",'"':"&quot;","'":"&#39;"}[c]));
 const dateKey=d=>`${d.getFullYear()}-${String(d.getMonth()+1).padStart(2,"0")}-${String(d.getDate()).padStart(2,"0")}`;
 const dateLabel=d=>d?new Date(d+"T12:00:00").toLocaleDateString(undefined,{month:"short",day:"numeric"}):"";
-function renderTasks(target,items){const el=$(target);if(!items.length){el.className="task-list empty-state";el.textContent="Nothing here yet. Add a task when it comes to mind.";return}el.className="task-list";el.innerHTML=items.map(t=>`<div class="task-row"><input type="checkbox" data-check="${t.id}" ${t.done?"checked":""}><span class="task-text ${t.done?"done":""}">${safe(t.title)}</span><span class="task-date">${dateLabel(t.date)}</span><button class="delete-task" data-delete="${t.id}" aria-label="Delete task">×</button></div>`).join("")}
-function render(){const open=data.tasks.filter(t=>!t.done);$("#openCount").textContent=open.length;$("#goalCount").textContent=data.goals.length;const today=dateKey(new Date());$("#todayDate").textContent=new Date().toLocaleDateString(undefined,{weekday:"long",month:"long",day:"numeric"}).toUpperCase();renderTasks("#todayTasks",open.filter(t=>!t.date||t.date<=today).slice(0,3));let items=filter==="open"?open:filter==="done"?data.tasks.filter(t=>t.done):data.tasks;renderTasks("#allTasks",items);renderCalendarTaskList();const cats=["All","Career","Money","Education","Health & wellness","Travel","Lifestyle","Personal development","Relationships","Home","Experiences & hobbies"];$("#categoryPills").innerHTML=cats.map(c=>`<button class="pill ${category===c?"active":""}" data-category="${safe(c)}">${safe(c)}</button>`).join("");const goals=data.goals.filter(g=>category==="All"||g.category===category);$("#goalGrid").className=goals.length?"goal-grid":"goal-grid empty-state";$("#goalGrid").innerHTML=goals.length?goals.map(g=>`<article class="goal-card"><div class="goal-art">✧</div><h3>${safe(g.title)}</h3><p>${safe(g.why||"A goal worth making space for.")}</p><small>${safe(g.category)}${g.next?" · Next: "+safe(g.next):""}</small></article>`).join(""):"No goals in this category yet."}
+function renderTasks(target,items){renderRichTaskList(target,items)}
+function render(){const open=data.tasks.filter(t=>!t.done);$("#openCount").textContent=open.length;$("#goalCount").textContent=data.goals.length;const today=dateKey(new Date());$("#todayDate").textContent=new Date().toLocaleDateString(undefined,{weekday:"long",month:"long",day:"numeric"}).toUpperCase();renderTasks("#todayTasks",open.filter(t=>!t.date||t.date<=today).sort(taskSort).slice(0,3));renderTagFilter();let items=data.tasks.filter(taskMatchesView).filter(t=>(!taskTagFilter||t.tags?.includes(taskTagFilter))&&(!taskListFilter||t.list===taskListFilter)).sort(taskSort);renderTasks("#allTasks",items);renderCalendarTaskList();const cats=["All","Career","Money","Education","Health & wellness","Travel","Lifestyle","Personal development","Relationships","Home","Experiences & hobbies"];$("#categoryPills").innerHTML=cats.map(c=>`<button class="pill ${category===c?"active":""}" data-category="${safe(c)}">${safe(c)}</button>`).join("");const goals=data.goals.filter(g=>category==="All"||g.category===category);$("#goalGrid").className=goals.length?"goal-grid":"goal-grid empty-state";$("#goalGrid").innerHTML=goals.length?goals.map(g=>`<article class="goal-card"><div class="goal-art">✧</div><h3>${safe(g.title)}</h3><p>${safe(g.why||"A goal worth making space for.")}</p><small>${safe(g.category)}${g.next?" · Next: "+safe(g.next):""}</small></article>`).join(""):"No goals in this category yet."}
 function showView(name,persist=true){$$('.view').forEach(v=>v.classList.toggle('active',v.id===name+'View'));$$('.nav-item').forEach(b=>b.classList.toggle('active',b.dataset.view===name));if(persist)localStorage.setItem(VIEW_KEY,name);window.scrollTo(0,0);if(name==="tasks")loadCalendarTasks();if(name==="calendar"){updateNowLine();const sc=$("#timelineScroll");if(sc?.clientHeight&&!sc.dataset.positioned)positionTimeline()}}
 $$('.nav-item').forEach(b=>b.addEventListener('click',()=>showView(b.dataset.view)));$$('[data-go]').forEach(b=>b.addEventListener('click',()=>showView(b.dataset.go)));
-$("#taskForm").addEventListener("submit",e=>{e.preventDefault();const title=$("#taskInput").value.trim();if(!title)return;data.tasks.unshift({id:crypto.randomUUID(),title,date:$("#taskDate").value,done:false});save();$("#taskInput").value="";$("#taskDate").value="";render()});
-document.addEventListener("change",e=>{if(e.target.matches("[data-check]")){const t=data.tasks.find(x=>x.id===e.target.dataset.check);if(t)t.done=e.target.checked;save();render()}});
-document.addEventListener("click",e=>{const del=e.target.closest("[data-delete]");if(del){data.tasks=data.tasks.filter(t=>t.id!==del.dataset.delete);save();render()}const cat=e.target.closest("[data-category]");if(cat){category=cat.dataset.category;render()}const f=e.target.closest("[data-filter]");if(f){filter=f.dataset.filter;$$('.filter').forEach(x=>x.classList.toggle('active',x===f));render()}});
+$("#taskForm").addEventListener("submit",e=>{e.preventDefault();const title=$("#taskInput").value.trim();if(!title)return;openTaskEditor(null,{title,date:$("#taskDate").value})});
+document.addEventListener("change",e=>{if(e.target.matches("[data-check]")){completeRichTask(e.target.dataset.check,e.target.checked)}});
+document.addEventListener("click",e=>{const editTask=e.target.closest("[data-edit-task]");if(editTask){const task=data.tasks.find(t=>t.id===editTask.dataset.editTask);if(task)openTaskEditor(task);return}const del=e.target.closest("[data-delete]");if(del&&confirm("Delete this task on all synced devices?")){data.tasks=data.tasks.filter(t=>t.id!==del.dataset.delete);save();render()}const cat=e.target.closest("[data-category]");if(cat){category=cat.dataset.category;render()}const f=e.target.closest("[data-filter]");if(f){filter=f.dataset.filter;$$('.filter').forEach(x=>x.classList.toggle('active',x===f));render()}});
 $("#addGoalBtn").addEventListener("click",()=>$("#goalDialog").showModal());$("#goalForm").addEventListener("submit",e=>{e.preventDefault();data.goals.push({id:crypto.randomUUID(),title:$("#goalTitle").value.trim(),category:$("#goalCategory").value,why:$("#goalWhy").value.trim(),next:$("#goalNext").value.trim()});save();e.target.reset();$("#goalDialog").close();render()});
 $("#notesArea").value=data.notes||"";$("#notesArea").addEventListener("input",()=>{data.notes=$("#notesArea").value;save();$("#notesStatus").textContent="Saved on this device automatically."});
 $("#settingsBtn").addEventListener("click",()=>$("#settingsDialog").showModal());$("#exportBtn").addEventListener("click",()=>{const blob=new Blob([JSON.stringify(data,null,2)],{type:"application/json"});const a=document.createElement("a");a.href=URL.createObjectURL(blob);a.download="my-life-hq-backup.json";a.click();URL.revokeObjectURL(a.href)});$("#clearBtn").addEventListener("click",()=>{if(confirm(taskCloud.url?"Clear local goals and notes? Synced tasks will be kept.":"Delete all goals, tasks, and notes saved in this browser? This cannot be undone unless you exported a backup.")){clearLocalAppData();$("#notesArea").value="";render();$("#settingsDialog").close()}});
@@ -676,8 +676,10 @@ function schedulePushJobs(events,tasks,prefs,now=new Date()){
  }}
  }
  const dayStart=new Date(now.getFullYear(),now.getMonth(),now.getDate()),open=tasks.filter(t=>!t.done);
- if(prefs.tasks)for(const t of open.filter(t=>t.date)){
- const day=new Date(t.date+"T00:00:00");add("task:"+t.id,pushDayTime(day,prefs.taskTime),"Task due today",t.title||"Untitled task");
+ for(const t of open.filter(t=>t.date)){
+ if(t.reminderMode==="none")continue;
+ if(t.reminderMode==="custom"){if(!taskCloud.url&&t.reminderAt)add("task-custom:"+t.id,t.reminderAt,"Task reminder",t.title);continue}
+ if(prefs.tasks){const day=new Date(t.date+"T00:00:00");add("task:"+t.id,pushDayTime(day,t.time||prefs.taskTime),"Task due today",t.title||"Untitled task")}
  }
  for(let i=0;i<=14;i++){
  const day=shiftDate(dayStart,i),key=dateKey(day),next=shiftDate(day,1),dueTasks=open.filter(t=>t.date&&t.date<=key),upcoming=open.filter(t=>t.date&&t.date>=key&&t.date<=dateKey(shiftDate(day,7)));
@@ -748,7 +750,7 @@ function eventChecklistEntries(event){
 function renderCalendarTaskList(){
  const el=$("#calendarTasksList");if(!el)return;
  const events=calendarTaskEvents.filter(e=>e.start&&e.status!=="cancelled"&&!isTravelBlock(e)).sort((a,b)=>eventStart(a)-eventStart(b));
- const groups=events.map(event=>({event,tasks:eventChecklistEntries(event).filter(t=>filter==="all"||filter==="done"&&t.done||filter==="open"&&!t.done)})).filter(g=>g.tasks.length);
+ const groups=events.map(event=>({event,tasks:eventChecklistEntries(event).filter(t=>taskMatchesView({done:t.done,date:eventDate(event)}))})).filter(g=>g.tasks.length);
  $("#calendarTasksStatus").textContent=calendarTaskStatus||(!accessToken?"Connect Google Calendar to see your event checklists.":"Open Tasks or tap Refresh to load event checklists.");
  $("#calendarTasksCount").textContent=groups.reduce((n,g)=>n+g.tasks.length,0)+" task(s)";
  el.innerHTML=groups.length?groups.map(({event,tasks})=>`<section class="linked-task-group"><button type="button" class="linked-event-title" data-linked-event="${safe(eventKey(event))}">${safe(event.summary||"(No title)")}</button><small>${safe(detailsTime(event))} · ${safe(calendarName(event))}</small>${tasks.map(t=>`<label class="linked-task-row"><input type="checkbox" data-linked-task="${safe(eventKey(event))}" data-linked-key="${safe(t.key)}" ${t.done?"checked":""} ${calendarTaskBusy||!accessToken||!canEdit(event)?"disabled":""}><span class="${t.done?"checked-task":""}">${safe(t.title)}</span></label>`).join("")}</section>`).join(""):(calendarTaskLoaded?'<p class="fine-print">No matching calendar-event tasks in this date range.</p>':"");
@@ -799,6 +801,108 @@ $("#calendarTaskFrom").value=dateKey(shiftDate(new Date(),-90));$("#calendarTask
 $("#refreshCalendarTasks").addEventListener("click",loadCalendarTasks);
 $("#calendarTasksList").addEventListener("change",e=>{if(e.target.matches("[data-linked-task]"))changeCalendarTask(e.target.dataset.linkedTask,e.target.dataset.linkedKey,e.target.checked)});
 $("#calendarTasksList").addEventListener("click",e=>{const button=e.target.closest("[data-linked-event]");if(button){const event=calendarTaskEvents.find(e=>eventKey(e)===button.dataset.linkedEvent);if(event)openEventDetails(event)}});
+
+// Rich task editor, with recurring occurrences and private Drive photos.
+let taskEditorId=null,taskEditorPhotos=[],taskEditorSubtasks=[],taskEditorUploading=false,taskTagFilter="",taskListFilter="";
+const taskUrgency=t=>Number(t.urgency)||0;
+function taskDateTime(t){if(!t.date)return "";const d=dateLabel(t.date);return d+(t.time?" · "+new Date(t.date+"T"+t.time+":00").toLocaleTimeString([],{hour:"numeric",minute:"2-digit"}):"")}
+function taskMatchesView(t){const today=dateKey(new Date());if(filter==="done")return !!t.done;if(filter==="all")return true;if(t.done)return false;if(filter==="today")return t.date===today;if(filter==="upcoming")return !!t.date&&t.date>today;if(filter==="overdue")return !!t.date&&t.date<today;if(filter==="inbox")return !t.date;return true}
+function taskSort(a,b){return (Number(a.done)-Number(b.done))||((a.date||"9999")+(a.time||"23:59")).localeCompare((b.date||"9999")+(b.time||"23:59"))||(taskUrgency(a)||4)-(taskUrgency(b)||4)}
+function renderRichTaskList(target,items){
+ const el=$(target);if(!items.length){el.className="task-list empty-state";el.textContent="No matching tasks.";return}
+ el.className="task-list";el.innerHTML=items.map(t=>`<div class="task-row rich-task-row"><input type="checkbox" data-check="${safe(t.id)}" aria-label="Complete ${safe(t.title)}" ${t.done?"checked":""}><div class="rich-task-content"><button type="button" class="rich-task-title ${t.done?"done":""}" data-edit-task="${safe(t.id)}">${safe(t.title)}</button><div class="rich-task-meta">${taskDateTime(t)?`<span>${safe(taskDateTime(t))}</span>`:""}${t.list?`<span>${safe(t.list)}</span>`:""}${taskUrgency(t)?`<span class="task-urgency urgency-${taskUrgency(t)}">P${taskUrgency(t)}</span>`:""}${t.repeat&&t.repeat!=="none"?'<span>↻ Repeats</span>':""}${t.reminderMode==="custom"?'<span>🔔 Alert</span>':""}${t.photos?.length?`<span>📎 ${t.photos.length}</span>`:""}${t.subtasks?.length?`<span>${t.subtasks.filter(x=>x.done).length}/${t.subtasks.length} subtasks</span>`:""}</div>${t.tags?.length?`<div class="rich-task-tags">${t.tags.map(tag=>`<span>${safe(tag)}</span>`).join("")}</div>`:""}</div><button type="button" class="delete-task" data-delete="${safe(t.id)}" aria-label="Delete ${safe(t.title)}">×</button></div>`).join("");
+}
+function renderTagFilter(){
+ const tags=[...new Set(data.tasks.flatMap(t=>Array.isArray(t.tags)?t.tags:[]))].sort((a,b)=>a.localeCompare(b));
+ if(!tags.includes(taskTagFilter))taskTagFilter="";
+ $("#taskTagFilter").innerHTML='<option value="">All tags</option>'+tags.map(t=>`<option value="${safe(t)}">${safe(t)}</option>`).join("");$("#taskTagFilter").value=taskTagFilter;
+ const lists=[...new Set(data.tasks.map(t=>t.list).filter(Boolean))].sort((a,b)=>a.localeCompare(b));if(!lists.includes(taskListFilter))taskListFilter="";$("#taskListFilter").innerHTML='<option value="">All lists</option>'+lists.map(t=>`<option value="${safe(t)}">${safe(t)}</option>`).join("");$("#taskListFilter").value=taskListFilter;
+}
+function nextRecurringDate(t){
+ const day=new Date(t.date+"T12:00:00");if(!Number.isFinite(day.getTime()))return "";
+ const step=Math.max(1,Math.min(365,Number(t.repeatEvery)||1));
+ if(t.repeat==="daily")return dateKey(shiftDate(day,step));
+ if(t.repeat==="weekly")return dateKey(shiftDate(day,7*step));
+ if(t.repeat==="monthly"){
+ const anchor=Number(t.repeatAnchor)||day.getDate(),first=new Date(day.getFullYear(),day.getMonth()+step,1,12);
+ const last=new Date(first.getFullYear(),first.getMonth()+1,0).getDate();first.setDate(Math.min(anchor,last));return dateKey(first)
+ }return "";
+}
+function taskReminderAt(t){if(t.reminderMode!=="custom"||!t.date||!t.time)return 0;const due=new Date(t.date+"T"+t.time+":00").getTime(),minutes=Number(t.reminderMinutes);return Number.isFinite(due)&&Number.isInteger(minutes)&&minutes>=0&&minutes<=40320?due-minutes*60000:0}
+function completeRichTask(id,done){
+ const task=data.tasks.find(t=>t.id===id);if(!task)return;
+ const wasDone=!!task.done;task.done=done;task.completedAt=done?Date.now():0;
+ if(done&&!wasDone&&task.repeat&&task.repeat!=="none"&&task.date){
+ const nextDate=nextRecurringDate(task);if(nextDate){const series=task.seriesId||task.id;task.seriesId=series;
+ const nextId=series+"@"+nextDate;
+ if(!data.tasks.some(t=>t.id===nextId)&&!taskRecords.get(nextId)?.deleted){
+ const next={...JSON.parse(JSON.stringify(task)),id:nextId,date:nextDate,done:false,completedAt:0,createdAt:Date.now(),seriesId:series,subtasks:(task.subtasks||[]).map(x=>({...x,done:false}))};
+ next.reminderAt=taskReminderAt(next);data.tasks.unshift(next);
+ }}
+ }save();render();
+}
+function updateTaskEditorFields(){
+ const custom=$("#taskReminderMode").value==="custom",repeat=$("#taskRepeat").value!=="none";
+ $("#taskReminderMinutesWrap").hidden=!custom;$("#taskReminderMinutes").required=custom;
+ $("#taskRepeatEveryWrap").hidden=!repeat;$("#taskRepeatEvery").required=repeat;
+ $("#taskEditDate").required=custom||repeat;$("#taskEditTime").required=custom;
+}
+function renderTaskPhotos(){
+ $("#taskPhotoList").innerHTML=taskEditorPhotos.map((a,i)=>`<div class="detail-row"><a href="${safe(validAttachmentUrl(a.fileUrl))}" target="_blank" rel="noopener noreferrer">${safe(a.title||"Photo")}</a><button type="button" class="text-button" data-remove-task-photo="${i}">Remove</button></div>`).join("");
+ $("#taskPhotoUpload").disabled=taskEditorUploading||taskEditorPhotos.length>=5;
+}
+function renderTaskSubtasks(){
+ $("#taskSubtaskList").innerHTML=taskEditorSubtasks.map((t,i)=>`<div class="detail-row"><input type="checkbox" data-task-subcheck="${i}" ${t.done?"checked":""}><span>${safe(t.title)}</span><button type="button" class="text-button" data-remove-task-sub="${i}">Remove</button></div>`).join("");
+}
+function openTaskEditor(task=null,prefill={}){
+ if(taskEditorUploading)return;taskEditorId=task?.id||null;
+ $("#taskEditorTitle").textContent=task?"Edit task":"New task";
+ $("#taskEditTitle").value=task?.title||prefill.title||"";$("#taskEditDate").value=task?.date||prefill.date||"";$("#taskEditTime").value=task?.time||"";
+ $("#taskUrgency").value=String(task?.urgency||0);$("#taskTags").value=(task?.tags||[]).join(", ");$("#taskListName").value=task?.list||"";$("#taskProject").value=task?.project||"";$("#taskGoal").value=task?.goal||"";
+ $("#taskNotes").value=task?.notes||"";$("#taskReminderMode").value=task?.reminderMode||"default";$("#taskReminderMinutes").value=String(task?.reminderMinutes??0);
+ $("#taskRepeat").value=task?.repeat||"none";$("#taskRepeatEvery").value=String(task?.repeatEvery||1);
+ taskEditorPhotos=(task?.photos||[]).map(a=>({...a}));taskEditorSubtasks=(task?.subtasks||[]).map(t=>({...t}));$("#taskPhotoInput").value="";$("#taskPhotoStatus").textContent="";$("#taskSubtaskInput").value="";
+ $("#taskListSuggestions").innerHTML=[...new Set(data.tasks.map(t=>t.list).filter(Boolean))].map(x=>`<option value="${safe(x)}"></option>`).join("");
+ $("#taskGoalSuggestions").innerHTML=data.goals.map(g=>`<option value="${safe(g.title)}"></option>`).join("");
+ renderTaskPhotos();renderTaskSubtasks();updateTaskEditorFields();$("#taskEditorDialog").showModal();
+}
+async function uploadTaskPhotos(){
+ if(taskEditorUploading)return;const files=Array.from($("#taskPhotoInput").files||[]);
+ if(!files.length){$("#taskPhotoStatus").textContent="Choose photo(s) first.";return}
+ if(files.length+taskEditorPhotos.length>5||files.some(f=>f.size>5*1024*1024)){ $("#taskPhotoStatus").textContent="Up to 5 photos, each 5 MB or smaller.";return}
+ if(!window.google?.accounts?.oauth2){$("#taskPhotoStatus").textContent="Google sign-in is still loading. Try again shortly.";return}
+ taskEditorUploading=true;$("#saveTaskEditor").disabled=true;$("#closeTaskEditor").disabled=true;renderTaskPhotos();$("#taskPhotoStatus").textContent="Connecting to Google Drive…";
+ try{const token=await requestDriveToken();for(const file of files){$("#taskPhotoStatus").textContent="Uploading "+file.name+"…";taskEditorPhotos.push(await uploadDriveFile(file,token));renderTaskPhotos()}$("#taskPhotoInput").value="";$("#taskPhotoStatus").textContent="Uploaded to your Drive. Save the task to keep the photo links."}
+ catch(err){$("#taskPhotoStatus").textContent=err.message}
+ finally{restoreCalendarToken();taskEditorUploading=false;$("#saveTaskEditor").disabled=false;$("#closeTaskEditor").disabled=false;renderTaskPhotos()}
+}
+function saveRichTask(){
+ if(taskEditorUploading)return;
+ const existing=taskEditorId?data.tasks.find(t=>t.id===taskEditorId):null;
+ if(taskEditorId&&!existing){alert("This task was deleted on another device.");return}
+ const title=$("#taskEditTitle").value.trim(),date=$("#taskEditDate").value,time=$("#taskEditTime").value,reminderMode=$("#taskReminderMode").value,repeat=$("#taskRepeat").value;
+ if(!title){alert("Enter a task name.");return}
+ if(time&&!date){alert("Choose a due date for this time.");return}
+ const repeatEvery=Number($("#taskRepeatEvery").value),reminderMinutes=Number($("#taskReminderMinutes").value);
+ if(repeat!=="none"&&(!date||!Number.isInteger(repeatEvery)||repeatEvery<1||repeatEvery>365)){alert("Choose a due date and repeat interval from 1 to 365.");return}
+ if(reminderMode==="custom"&&(!date||!time||!Number.isInteger(reminderMinutes)||reminderMinutes<0||reminderMinutes>40320)){alert("Choose a due date/time and reminder minutes from 0 to 40320.");return}
+ const t={...(existing||{}),id:existing?.id||crypto.randomUUID(),title,date,time,done:!!existing?.done,createdAt:existing?.createdAt||Date.now(),urgency:Number($("#taskUrgency").value)||0,tags:[...new Set($("#taskTags").value.split(",").map(x=>x.trim().slice(0,40)).filter(Boolean))].slice(0,8),list:$("#taskListName").value.trim().slice(0,60),project:$("#taskProject").value.trim().slice(0,80),goal:$("#taskGoal").value.trim().slice(0,80),notes:$("#taskNotes").value.trim().slice(0,2000),repeat,repeatEvery:repeat==="none"?1:repeatEvery,repeatAnchor:existing?.date===date&&existing?.repeatAnchor||Number(date.slice(-2))||1,reminderMode,reminderMinutes:reminderMode==="custom"?reminderMinutes:0,photos:taskEditorPhotos,subtasks:taskEditorSubtasks};
+ t.reminderAt=taskReminderAt(t);if(reminderMode==="custom"&&t.reminderAt<=Date.now()){if(!confirm("This reminder time is in the past. Save the task anyway?"))return}
+ if(new Blob([JSON.stringify(t)]).size>15000){alert("Task details are too large. Shorten notes or remove some attachments.");return}
+ if(existing)data.tasks[data.tasks.findIndex(x=>x.id===existing.id)]=t;else data.tasks.unshift(t);
+ save();render();$("#taskEditorDialog").close();$("#taskInput").value="";$("#taskDate").value="";
+}
+$("#taskEditorForm").addEventListener("submit",e=>{e.preventDefault();saveRichTask()});
+$("#closeTaskEditor").addEventListener("click",()=>$("#taskEditorDialog").close());
+$("#taskEditorDialog").addEventListener("cancel",e=>{if(taskEditorUploading)e.preventDefault()});
+$("#taskReminderMode").addEventListener("change",updateTaskEditorFields);$("#taskRepeat").addEventListener("change",updateTaskEditorFields);
+$("#taskPhotoUpload").addEventListener("click",uploadTaskPhotos);$("#taskPhotoList").addEventListener("click",e=>{const b=e.target.closest("[data-remove-task-photo]");if(b&&!taskEditorUploading){taskEditorPhotos.splice(Number(b.dataset.removeTaskPhoto),1);renderTaskPhotos()}});
+$("#taskAddSubtask").addEventListener("click",()=>{const title=$("#taskSubtaskInput").value.trim();if(title&&taskEditorSubtasks.length<20){taskEditorSubtasks.push({title:title.slice(0,120),done:false});$("#taskSubtaskInput").value="";renderTaskSubtasks()}});
+$("#taskSubtaskInput").addEventListener("keydown",e=>{if(e.key==="Enter"){e.preventDefault();$("#taskAddSubtask").click()}});
+$("#taskSubtaskList").addEventListener("change",e=>{if(e.target.matches("[data-task-subcheck]"))taskEditorSubtasks[Number(e.target.dataset.taskSubcheck)].done=e.target.checked});
+$("#taskSubtaskList").addEventListener("click",e=>{const b=e.target.closest("[data-remove-task-sub]");if(b){taskEditorSubtasks.splice(Number(b.dataset.removeTaskSub),1);renderTaskSubtasks()}});
+$("#taskTagFilter").addEventListener("change",()=>{taskTagFilter=$("#taskTagFilter").value;render()});
+$("#taskListFilter").addEventListener("change",()=>{taskListFilter=$("#taskListFilter").value;render()});
 
 // Optional private task synchronization. This does not subscribe the computer to push notifications.
 const TASK_CLOUD_PREF="myLifeHQ.taskCloud.v1", TASK_RECORD_KEY="myLifeHQ.taskRecords.v1", TASK_ACTOR_KEY="myLifeHQ.taskActor.v1";
