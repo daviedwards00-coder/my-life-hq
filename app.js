@@ -32,7 +32,7 @@ async function connectCalendar(){setCalendarStatus('Opening Google sign-in…');
 async function restoreCalendarSession(){try{if(!tokenClient)await loadGoogleLibraries();const saved=JSON.parse(localStorage.getItem(GOOGLE_SESSION_KEY)||'null');if(!saved?.accessToken||!saved?.expiresAt||saved.expiresAt<=Date.now()||saved.scope!==SCOPES){localStorage.removeItem(GOOGLE_SESSION_KEY);setCalendarStatus('Connect Google Calendar to load your schedule.');return}accessToken=saved.accessToken;calendarListAllowed=!!saved.calendarListAllowed;window.gapi.client.setToken({access_token:accessToken});setCalendarStatus('Restoring your Google Calendar connection…',true);await loadOwnedCalendars();await fetchCalendarEvents()}catch(err){const detail=googleErrorText(err);setCalendarStatus(`Could not restore Google Calendar: ${detail}. Saved session was kept.`,false)}}
 async function loadOwnedCalendars(){
  calendars=[{id:"primary",name:"Primary calendar"}];calendarListReady=false;activeCalendar="primary";
- if(calendarListAllowed){try{let pageToken,owned=[];do{const response=await window.gapi.client.calendar.calendarList.list({minAccessRole:"owner",maxResults:250,...(pageToken?{pageToken}:{})});owned.push(...(response.result.items||[]));pageToken=response.result.nextPageToken}while(pageToken);const list=owned.filter(c=>c.accessRole==="owner"&&!c.deleted).map(c=>({id:c.primary?"primary":c.id,name:c.summaryOverride||c.summary||"Untitled calendar"}));if(!list.some(c=>c.id==="primary"))list.unshift(calendars[0]);calendars=list;calendarListReady=true;localStorage.setItem(MULTI_PREF,"yes");const saved=localStorage.getItem(ACTIVE_CAL_KEY);if(saved==="__all__"&&calendars.length>1||calendars.some(c=>c.id===saved))activeCalendar=saved;$("#multiCalendarStatus").textContent=""}
+ if(calendarListAllowed){try{let pageToken,owned=[];do{const response=await calendarClient().calendarList.list({minAccessRole:"owner",maxResults:250,...(pageToken?{pageToken}:{})});owned.push(...(response.result.items||[]));pageToken=response.result.nextPageToken}while(pageToken);const list=owned.filter(c=>c.accessRole==="owner"&&!c.deleted).map(c=>({id:c.primary?"primary":c.id,name:c.summaryOverride||c.summary||"Untitled calendar"}));if(!list.some(c=>c.id==="primary"))list.unshift(calendars[0]);calendars=list;calendarListReady=true;localStorage.setItem(MULTI_PREF,"yes");const saved=localStorage.getItem(ACTIVE_CAL_KEY);if(saved==="__all__"&&calendars.length>1||calendars.some(c=>c.id===saved))activeCalendar=saved;$("#multiCalendarStatus").textContent=""}
  catch(err){$("#multiCalendarStatus").textContent="Could not list other calendars: "+googleErrorText(err)+". Your primary calendar is still available."}}
  else{$("#multiCalendarStatus").textContent="Enable multiple calendars to see your other owned calendars."}
  updateCalendarSelectors();
@@ -79,13 +79,23 @@ let originalReminderResource=null;
 let eventTasks=[], eventAttachments=[], eventReminders=[], originalAttachments=[], attachmentsDirty=false, driveToken=null, driveExpires=0, uploading=false;
 function eventPrivate(e){return e?.extendedProperties?.private||{}}
 const TRAVEL_PROP="mlhq.travel", BLOCK_PARENT="mlhq.blockParent", BLOCK_KIND="mlhq.blockKind", BLOCK_SERIES="mlhq.blockSeries";
-const emptyTravel=()=>({before:0,beforeName:"Get ready",drive:0,arrival:0,arrivalName:"Parking & check-in",after:0,afterName:"Wind down",origin:"",reserve:false});
+const BUFFER_KINDS=["before","drive","arrival","after"];
+const bufferId=k=>"travel"+k[0].toUpperCase()+k.slice(1);
+const emptyTravel=()=>({alerts:{},before:0,beforeName:"Get ready",drive:0,arrival:0,arrivalName:"Parking & check-in",after:0,afterName:"Wind down",origin:"",reserve:false});
 function readTravel(event){try{const stored=JSON.parse(eventPrivate(event)[TRAVEL_PROP]||"null");return stored&&typeof stored==="object"?{...emptyTravel(),...stored}:emptyTravel()}catch{return emptyTravel()}}
 function travelPresent(t){return !!(t.before||t.drive||t.arrival||t.after)}
 function travelValue(id){const value=$("#"+id).value;return value===""?0:Number(value)}
 function readTravelForm(){
  const t={before:travelValue("travelBefore"),beforeName:$("#travelBeforeName").value.trim().slice(0,60)||"Get ready",drive:travelValue("travelDrive"),arrival:travelValue("travelArrival"),arrivalName:$("#travelArrivalName").value.trim().slice(0,60)||"Parking & check-in",after:travelValue("travelAfter"),afterName:$("#travelAfterName").value.trim().slice(0,60)||"Wind down",origin:$("#travelOrigin").value.trim().slice(0,180),reserve:$("#travelReserve").checked&&!$("#travelReserve").disabled};
  for(const n of [t.before,t.drive,t.arrival,t.after])if(!Number.isInteger(n)||n<0||n>720)throw new Error("Enter whole minutes from 0 to 720 for travel and buffers.");
+ t.alerts={};
+ for(const k of BUFFER_KINDS){
+ const id=bufferId(k),method=$("#"+id+"Alert").value,raw=$("#"+id+"AlertMinutes").value;
+ if(!t[k]||$("#"+id+"Alert").disabled||!method)continue;
+ const minutes=raw===""?NaN:Number(raw);
+ if(!["popup","email"].includes(method)||!Number.isInteger(minutes)||minutes<0||minutes>40320)throw new Error("Enter reminder minutes from 0 to 40320 for each selected buffer alert.");
+ t.alerts[k]={method,minutes};
+ }
  return t;
 }
 function initTravel(event){
@@ -93,6 +103,7 @@ function initTravel(event){
  $("#travelBefore").value=String(t.before||"");$("#travelBeforeName").value=t.beforeName;
  $("#travelDrive").value=String(t.drive||"");$("#travelArrival").value=String(t.arrival||"");$("#travelArrivalName").value=t.arrivalName;
  $("#travelAfter").value=String(t.after||"");$("#travelAfterName").value=t.afterName;$("#travelOrigin").value=t.origin;$("#travelReserve").checked=!!t.reserve;
+ for(const k of BUFFER_KINDS){const id=bufferId(k),r=t.alerts?.[k];$("#"+id+"Alert").value=r?.method||"";$("#"+id+"AlertMinutes").value=String(r?.minutes??0)}
  $("#travelDetails").open=travelPresent(t);updateTravelPreview();
 }
 function travelBlocks(start,end,t){
@@ -101,11 +112,16 @@ function travelBlocks(start,end,t){
 }
 function travelClock(date){return date.toLocaleString(undefined,{month:"short",day:"numeric",hour:"numeric",minute:"2-digit"})}
 function directionsUrl(destination,origin=""){if(!destination?.trim())return "";const u=new URL("https://www.google.com/maps/dir/");u.searchParams.set("api","1");u.searchParams.set("destination",destination.trim());u.searchParams.set("travelmode","driving");if(origin.trim())u.searchParams.set("origin",origin.trim());return u.href}
-function renderTravelPlan(start,end,t){const blocks=travelBlocks(start,end,t);if(!blocks.length)return "";return blocks.map(b=>`<div class="travel-preview-row"><strong>${safe(b.title)}</strong><span>${safe(travelClock(b.start))} – ${safe(travelClock(b.end))} · ${b.minutes} min</span></div>`).join("")}
+function renderTravelPlan(start,end,t){const blocks=travelBlocks(start,end,t);if(!blocks.length)return "";return blocks.map(b=>`<div class="travel-preview-row"><strong>${safe(b.title)}</strong><span>${safe(travelClock(b.start))} – ${safe(travelClock(b.end))} · ${b.minutes} min</span>${t.alerts?.[b.kind]?`<small>Alert: ${safe(reminderLabel(t.alerts[b.kind]).replace("At event start","At buffer start"))}</small>`:""}</div>`).join("")}
 function updateTravelPreview(){
  const url=directionsUrl($("#eventLocation").value,$("#travelOrigin").value);$("#eventDirectionsLink").hidden=!url;if(url)$("#eventDirectionsLink").href=url;
  $("#travelFields").hidden=$("#eventAllDay").checked;
- const repeating=!editEvent&&$("#eventRepeat").value!==""&&$("#eventRepeat").value!=="none";$("#travelReserve").disabled=repeating||$("#eventAllDay").checked;$("#travelReserveNote").textContent=repeating?"For a new repeating series, travel plans are saved with the event. You can reserve actual blocks for individual occurrences by editing them separately.":"Reserve separate busy events in your selected calendar. Edit the original event to update the blocks.";
+ const repeating=!editEvent&&$("#eventRepeat").value!==""&&$("#eventRepeat").value!=="none";$("#travelReserve").disabled=repeating||$("#eventAllDay").checked;$("#travelReserveNote").textContent=repeating?"For a new repeating series, travel plans are saved with the event. To reserve blocks or set buffer alerts, edit each occurrence separately.":"Alerts create linked Google Calendar entries even if you leave Reserve unchecked (shown as available instead of busy). Edit the original event to update them.";
+ for(const k of BUFFER_KINDS){const id=bufferId(k),control=$("#"+id+"Alert"),minutes=$("#"+id+"AlertMinutes");
+ control.disabled=repeating||$("#eventAllDay").checked||!(travelValue(id)>0);
+ minutes.disabled=control.disabled||!control.value;
+ $("#"+id+"AlertTiming").hidden=minutes.disabled;
+ }
  if($("#eventAllDay").checked){$("#travelPreview").innerHTML="";return}
  try{const t=readTravelForm(),start=new Date($("#eventDate").value+"T"+$("#eventStart").value+":00"),end=new Date($("#eventEndDate").value+"T"+$("#eventEnd").value+":00");
  $("#travelPreview").innerHTML=Number.isFinite(start.getTime())&&Number.isFinite(end.getTime())&&end>start?renderTravelPlan(start,end,t):"";
@@ -135,11 +151,14 @@ function initEventDetails(event){
  const reminders=event?.reminders;$("#eventReminderMode").value=reminders?.useDefault===false?(reminders.overrides?.length?"custom":"none"):"default";eventReminders=(reminders?.overrides||[]).map(r=>({method:r.method,minutes:r.minutes}));renderEventReminders();originalReminderResource=JSON.stringify(getReminderResource());
  initTravel(event);eventAttachments=(event?.attachments||[]).map(a=>({...a}));originalAttachments=eventAttachments.map(a=>a.fileUrl);attachmentsDirty=false;$("#attachmentStatus").textContent="";$("#eventAttachmentInput").value="";renderEventAttachments();
 }
+// GIS sets the global gapi token on every OAuth response, including Drive-only grants.
+function restoreCalendarToken(){if(window.gapi?.client&&gapiReady)window.gapi.client.setToken(accessToken?{access_token:accessToken}:null)}
+function calendarClient(){restoreCalendarToken();return window.gapi.client.calendar}
 function requestDriveToken(){
  if(driveToken&&driveExpires>Date.now())return Promise.resolve(driveToken);
  return new Promise((resolve,reject)=>{
  if(!window.google?.accounts?.oauth2){reject(new Error("Google sign-in is still loading."));return}
- const c=window.google.accounts.oauth2.initTokenClient({client_id:CLIENT_ID,scope:"https://www.googleapis.com/auth/drive.file",include_granted_scopes:false,callback:r=>{if(r.error||!r.access_token||!String(r.scope||"").split(" ").includes("https://www.googleapis.com/auth/drive.file")){reject(new Error("Drive file access was not granted."));return}driveToken=r.access_token;driveExpires=Date.now()+Number(r.expires_in||3600)*1000-60000;resolve(driveToken)},error_callback:()=>reject(new Error("Google Drive sign-in was closed. Try again."))});
+ const c=window.google.accounts.oauth2.initTokenClient({client_id:CLIENT_ID,scope:"https://www.googleapis.com/auth/drive.file",include_granted_scopes:false,callback:r=>{restoreCalendarToken();if(r.error||!r.access_token||!String(r.scope||"").split(" ").includes("https://www.googleapis.com/auth/drive.file")){reject(new Error("Drive file access was not granted."));return}driveToken=r.access_token;driveExpires=Date.now()+Number(r.expires_in||3600)*1000-60000;resolve(driveToken)},error_callback:()=>{restoreCalendarToken();reject(new Error("Google Drive sign-in was closed. Try again."))}});
  c.requestAccessToken({prompt:"select_account"});
  });
 }
@@ -160,7 +179,7 @@ async function uploadSelectedFiles(){
  let uploaded=0;
  try{const token=await requestDriveToken();for(const file of files){$("#attachmentStatus").textContent="Uploading "+file.name+"…";eventAttachments.push(await uploadDriveFile(file,token));attachmentsDirty=true;uploaded++;renderEventAttachments()}$("#eventAttachmentInput").value="";$("#attachmentStatus").textContent="Uploaded to Drive. Save the event to attach the file(s)."}
  catch(err){$("#attachmentStatus").textContent=(uploaded?uploaded+" file(s) uploaded. ":"")+err.message;$("#eventAttachmentInput").value=""}
- finally{uploading=false;setEventBusy(false);renderEventAttachments()}
+ finally{restoreCalendarToken();uploading=false;setEventBusy(false);renderEventAttachments()}
 }
 function appendEventMetadata(resource,existing){
  const category=$("#eventCategory").value.trim().slice(0,80),props=taskProperties(eventTasks,existing);
@@ -172,7 +191,7 @@ function appendEventMetadata(resource,existing){
 function attachmentPayload(a){return {fileUrl:a.fileUrl,...(a.title?{title:a.title}:{}),...(a.mimeType?{mimeType:a.mimeType}:{})}}
 async function mergeAttachments(existing){
  if(!existing)return eventAttachments.map(attachmentPayload);
- const current=(await window.gapi.client.calendar.events.get({calendarId:eventCalendarId(existing),eventId:existing.id})).result.attachments||[];
+ const current=(await calendarClient().events.get({calendarId:eventCalendarId(existing),eventId:existing.id})).result.attachments||[];
  const kept=new Set(eventAttachments.map(a=>a.fileUrl)),removed=new Set(originalAttachments.filter(url=>!kept.has(url)));
  const latest=current.filter(a=>!removed.has(a.fileUrl)),urls=new Set(latest.map(a=>a.fileUrl));
  return [...latest,...eventAttachments.filter(a=>!originalAttachments.includes(a.fileUrl)&&!urls.has(a.fileUrl))].map(attachmentPayload);
@@ -180,28 +199,28 @@ async function mergeAttachments(existing){
 function isTravelBlock(e){return !!eventPrivate(e)[BLOCK_PARENT]&&!!eventPrivate(e)[BLOCK_KIND]}
 async function listTravelBlocks(calendarId,key,value){
  let items=[],pageToken;
- do{const response=await window.gapi.client.calendar.events.list({calendarId,privateExtendedProperty:key+"="+value,maxResults:250,showDeleted:false,singleEvents:false,...(pageToken?{pageToken}:{})});
+ do{const response=await calendarClient().events.list({calendarId,privateExtendedProperty:key+"="+value,maxResults:250,showDeleted:false,singleEvents:false,...(pageToken?{pageToken}:{})});
  items.push(...(response.result.items||[]).filter(e=>e.status!=="cancelled"&&eventPrivate(e)[key]===value&&isTravelBlock(e)));pageToken=response.result.nextPageToken}while(pageToken);
  return items;
 }
 async function syncTravelBlocks(calendarId,parent,plan){
  if(!parent?.id)throw new Error("Google did not return the event ID.");
  const existing=await listTravelBlocks(calendarId,BLOCK_PARENT,parent.id);
- const desired=parent.start?.dateTime&&plan.reserve?travelBlocks(eventStart(parent),eventEnd(parent),plan):[];
+ const desired=parent.start?.dateTime?travelBlocks(eventStart(parent),eventEnd(parent),plan).filter(b=>plan.reserve||plan.alerts?.[b.kind]):[];
  const desiredKinds=new Set(desired.map(b=>b.kind));
  for(const b of desired){
  const props={[BLOCK_PARENT]:parent.id,[BLOCK_KIND]:b.kind};if(parent.recurringEventId)props[BLOCK_SERIES]=parent.recurringEventId;if(eventCategory(parent))props[CATEGORY_PROP]=eventCategory(parent);
- const resource={summary:b.title+(b.kind==="drive"?" · "+(parent.summary||"Event"):""),description:"Linked to "+(parent.summary||"Event")+" (managed by My Life HQ).",start:{dateTime:b.start.toISOString()},end:{dateTime:b.end.toISOString()},transparency:"opaque",reminders:{useDefault:false,overrides:[]},extendedProperties:{private:props}};
+ const resource={summary:b.title+(b.kind==="drive"?" · "+(parent.summary||"Event"):""),description:"Linked to "+(parent.summary||"Event")+" (managed by My Life HQ).",start:{dateTime:b.start.toISOString()},end:{dateTime:b.end.toISOString()},transparency:plan.reserve?"opaque":"transparent",reminders:{useDefault:false,overrides:plan.alerts?.[b.kind]?[plan.alerts[b.kind]]:[]},extendedProperties:{private:props}};
  if(b.kind==="drive")resource.location=parent.location||"";
  const matches=existing.filter(e=>eventPrivate(e)[BLOCK_KIND]===b.kind);
- if(matches.length){if(!eventCategory(parent)&&eventCategory(matches[0]))props[CATEGORY_PROP]=null;await window.gapi.client.calendar.events.patch({calendarId,eventId:matches[0].id,resource});for(const duplicate of matches.slice(1))await window.gapi.client.calendar.events.delete({calendarId,eventId:duplicate.id,sendUpdates:"none"})}
- else await window.gapi.client.calendar.events.insert({calendarId,resource});
+ if(matches.length){if(!eventCategory(parent)&&eventCategory(matches[0]))props[CATEGORY_PROP]=null;await calendarClient().events.patch({calendarId,eventId:matches[0].id,resource});for(const duplicate of matches.slice(1))await calendarClient().events.delete({calendarId,eventId:duplicate.id,sendUpdates:"none"})}
+ else await calendarClient().events.insert({calendarId,resource});
  }
- for(const old of existing)if(!desiredKinds.has(eventPrivate(old)[BLOCK_KIND]))await window.gapi.client.calendar.events.delete({calendarId,eventId:old.id,sendUpdates:"none"});
+ for(const old of existing)if(!desiredKinds.has(eventPrivate(old)[BLOCK_KIND]))await calendarClient().events.delete({calendarId,eventId:old.id,sendUpdates:"none"});
 }
 async function removeRelatedTravelBlocks(calendarId,event,series){
  const linked=await listTravelBlocks(calendarId,series?BLOCK_SERIES:BLOCK_PARENT,series?event.recurringEventId:event.id);
- for(const item of linked)await window.gapi.client.calendar.events.delete({calendarId,eventId:item.id,sendUpdates:"none"});
+ for(const item of linked)await calendarClient().events.delete({calendarId,eventId:item.id,sendUpdates:"none"});
 }
 function canEdit(e){return !isTravelBlock(e)&&!!e.id && !e.locked && (!e.eventType||e.eventType==="default") && (e.organizer?.self!==false||e.guestsCanModify===true)}
 let detailEvent=null,detailVersion=0,detailBusy=false;
@@ -212,19 +231,19 @@ function renderEventDetails(e){
  $("#eventDetailsTitle").textContent=e.summary||"(No title)";
  $("#detailsEditBtn").hidden=!canEdit(e);$("#detailsDuplicateBtn").hidden=isTravelBlock(e)||!e.start||!!e.eventType&&e.eventType!=="default";
  $("#detailsEditBtn").disabled=detailBusy;$("#detailsDuplicateBtn").disabled=detailBusy;
- $("#eventDetailsContent").innerHTML=`<p class="details-date">${safe(detailsTime(e))}</p><p class="details-meta">${safe(calendarName(e))}${eventCategory(e)?" · "+safe(eventCategory(e)):""}${e.recurringEventId?" · Repeating event":""}</p>${isTravelBlock(e)?'<p class="fine-print">This time is reserved by a linked event. Edit the original event to change the block.</p>':""}
+ $("#eventDetailsContent").innerHTML=`<p class="details-date">${safe(detailsTime(e))}</p><p class="details-meta">${safe(calendarName(e))}${eventCategory(e)?" · "+safe(eventCategory(e)):""}${e.recurringEventId?" · Repeating event":""}</p>${isTravelBlock(e)?'<p class="fine-print">This is a linked travel or buffer event. Edit the original event to change the block.</p>':""}
  ${e.location?`<section><h3>Location</h3><p>${safe(e.location)}</p>${maps?`<a href="${safe(maps)}" target="_blank" rel="noopener noreferrer" class="event-directions">Get directions in Google Maps</a>`:""}</section>`:""}
  ${e.description?`<section><h3>Notes</h3><p class="details-notes">${safe(e.description)}</p></section>`:""}
  <section><h3>Subtasks <span class="details-count">${done}/${tasks.length} complete</span></h3>${tasks.length?`<div class="details-progress"><span style="width:${Math.round(done/tasks.length*100)}%"></span></div><div class="details-task-list">${tasks.map((t,i)=>`<label class="details-task"><input type="checkbox" data-detail-task="${i}" ${t.done?"checked":""} ${canCheck?"":"disabled"}><span class="${t.done?"checked-task":""}">${safe(t.title)}</span></label>`).join("")}</div>`:'<p class="fine-print">No subtasks. Add them by editing the event.</p>'}${tasks.length&&!canEdit(e)?'<p class="fine-print">The checklist is read-only for this event.</p>':""}</section>
  <section><h3>Reminders</h3>${reminders?.useDefault!==false?'<p>Calendar default reminders</p>':reminders.overrides?.length?`<ul>${reminders.overrides.map(r=>`<li>${safe(reminderLabel(r))}</li>`).join("")}</ul>`:'<p>No reminders</p>'}</section>
- ${travelPresent(travel)&&e.start.dateTime?`<section><h3>Travel &amp; buffers</h3>${renderTravelPlan(eventStart(e),eventEnd(e),travel)}${travel.origin?`<p class="fine-print">Starting address: ${safe(travel.origin)}</p>`:""}<p class="fine-print">${travel.reserve?"Reserved as calendar blocks":"Planning only"}</p></section>`:""}
+ ${travelPresent(travel)&&e.start.dateTime?`<section><h3>Travel &amp; buffers</h3>${renderTravelPlan(eventStart(e),eventEnd(e),travel)}${travel.origin?`<p class="fine-print">Starting address: ${safe(travel.origin)}</p>`:""}<p class="fine-print">${travel.reserve?"Reserved as calendar blocks":Object.keys(travel.alerts||{}).length?"Linked reminder entries (available time)":"Planning only"}</p></section>`:""}
  <section><h3>Attachments</h3>${e.attachments?.length?`<ul>${e.attachments.map(a=>`<li>${validAttachmentUrl(a.fileUrl)?`<a href="${safe(validAttachmentUrl(a.fileUrl))}" target="_blank" rel="noopener noreferrer">${safe(a.title||"Attachment")}</a>`:safe(a.title||"Attachment")}</li>`).join("")}</ul>`:'<p class="fine-print">No attachments</p>'}</section>`;
 }
 function replaceCalendarEvent(updated,original){const merged={...original,...updated,_calendarId:eventCalendarId(original),_calendarName:calendarName(original)};const index=calendarEvents.findIndex(e=>eventKey(e)===eventKey(original));if(index>=0)calendarEvents[index]=merged;return merged}
 async function openEventDetails(event){
  if(!event||!accessToken)return;
  detailEvent=event;const version=++detailVersion;detailBusy=true;$("#eventDetailsStatus").textContent="Refreshing details…";renderEventDetails(event);$("#eventDetailsDialog").showModal();
- try{const response=await window.gapi.client.calendar.events.get({calendarId:eventCalendarId(event),eventId:event.id});if(version!==detailVersion)return;if(response.result?.id&&response.result?.start)detailEvent=replaceCalendarEvent(response.result,event);$("#eventDetailsStatus").textContent=""}
+ try{const response=await calendarClient().events.get({calendarId:eventCalendarId(event),eventId:event.id});if(version!==detailVersion)return;if(response.result?.id&&response.result?.start)detailEvent=replaceCalendarEvent(response.result,event);$("#eventDetailsStatus").textContent=""}
  catch(err){if(version!==detailVersion)return;$("#eventDetailsStatus").textContent="Could not refresh details; showing the last loaded event. "+googleErrorText(err)}
  finally{if(version===detailVersion){detailBusy=false;renderEventDetails(detailEvent)}}
 }
@@ -235,7 +254,7 @@ async function changeDetailTask(index,done){
  const version=detailVersion;detailBusy=true;tasks[index]={...tasks[index],done};$("#eventDetailsStatus").textContent="Saving checklist…";renderEventDetails(event);
  // Only patch the changed task, not the event or its other custom fields.
  try{const keys=Array.from({length:MAX_TASKS},(_,i)=>TASK_PREFIX+i).filter(key=>{try{return typeof JSON.parse(eventPrivate(event)[key]||"null")?.title==="string"}catch{return false}});const key=keys[index],updated=JSON.stringify(tasks[index]),resource={extendedProperties:{private:{[key]:updated}}};
- const response=await window.gapi.client.calendar.events.patch({calendarId:eventCalendarId(event),eventId:event.id,resource});
+ const response=await calendarClient().events.patch({calendarId:eventCalendarId(event),eventId:event.id,resource});
  const returned=response.result?.id?response.result:null;
  const fallback={extendedProperties:{...event.extendedProperties,private:{...eventPrivate(event),[key]:updated}}};
  const merged=replaceCalendarEvent(returned||fallback,event);if(version!==detailVersion)return;detailEvent=merged;$("#eventDetailsStatus").textContent="Checklist saved.";if(eventsLoaded)renderCalendar()}
@@ -247,7 +266,7 @@ $("#eventDetailsDialog").addEventListener("cancel",e=>{e.preventDefault();closeE
 $("#eventDetailsContent").addEventListener("change",e=>{if(e.target.matches("[data-detail-task]"))changeDetailTask(Number(e.target.dataset.detailTask),e.target.checked)});
 $("#detailsEditBtn").addEventListener("click",()=>{const event=detailEvent;if(event&&!detailBusy){closeEventDetails();openEventDialog(selectedDate,event)}});
 $("#detailsDuplicateBtn").addEventListener("click",()=>{const event=detailEvent;if(event&&!detailBusy){closeEventDetails();duplicateEvent(event)}});
-function eventMarkup(e){return `<div class="agenda-event colored-event" data-details-event="${safe(eventKey(e))}"${colorStyle(e)}><time>${safe(eventTime(e))}</time><div class="event-details"><button type="button" class="event-title-button" data-details-event="${safe(eventKey(e))}">${safe(e.summary||"(No title)")}</button>${isTravelBlock(e)?'<small>Reserved travel/buffer block · Edit the original event to change it</small>':""}${e.recurringEventId?'<small class="repeat-note">↻ Repeats</small>':""}${calendars.length>1?`<small>${safe(calendarName(e))}</small>`:""}${eventCategory(e)?`<small class="event-category">${safe(eventCategory(e))}</small>`:""}${readEventTasks(e).length?`<small>Checklist: ${readEventTasks(e).filter(t=>t.done).length}/${readEventTasks(e).length} complete</small>`:""}${e.attachments?.length?`<small>📎 ${e.attachments.length} attachment(s)</small>`:""}${e.location?`<small>${safe(e.location)}</small>`:""}${e.description?`<small>${safe(e.description)}</small>`:""}${eventTravelMarkup(e)}</div>${canEdit(e)?`<button type="button" class="text-button event-edit" data-edit-event="${safe(eventKey(e))}" aria-label="Edit ${safe(e.summary||"event")}">Edit</button>`:""}${!isTravelBlock(e)&&e.start&&(!e.eventType||e.eventType==="default")?`<button type="button" class="text-button event-edit" data-duplicate-event="${safe(eventKey(e))}">Duplicate</button>`:""}</div>`}
+function eventMarkup(e){return `<div class="agenda-event colored-event" data-details-event="${safe(eventKey(e))}"${colorStyle(e)}><time>${safe(eventTime(e))}</time><div class="event-details"><button type="button" class="event-title-button" data-details-event="${safe(eventKey(e))}">${safe(e.summary||"(No title)")}</button>${isTravelBlock(e)?'<small>Linked travel/buffer block · Edit the original event to change it</small>':""}${e.recurringEventId?'<small class="repeat-note">↻ Repeats</small>':""}${calendars.length>1?`<small>${safe(calendarName(e))}</small>`:""}${eventCategory(e)?`<small class="event-category">${safe(eventCategory(e))}</small>`:""}${readEventTasks(e).length?`<small>Checklist: ${readEventTasks(e).filter(t=>t.done).length}/${readEventTasks(e).length} complete</small>`:""}${e.attachments?.length?`<small>📎 ${e.attachments.length} attachment(s)</small>`:""}${e.location?`<small>${safe(e.location)}</small>`:""}${e.description?`<small>${safe(e.description)}</small>`:""}${eventTravelMarkup(e)}</div>${canEdit(e)?`<button type="button" class="text-button event-edit" data-edit-event="${safe(eventKey(e))}" aria-label="Edit ${safe(e.summary||"event")}">Edit</button>`:""}${!isTravelBlock(e)&&e.start&&(!e.eventType||e.eventType==="default")?`<button type="button" class="text-button event-edit" data-duplicate-event="${safe(eventKey(e))}">Duplicate</button>`:""}</div>`}
 function monthAgenda(){
  const first=monthStart(calendarCursor),end=new Date(first.getFullYear(),first.getMonth()+1,1),today=new Date();today.setHours(0,0,0,0);
  const current=first<=today&&today<end, start=current&&!monthShowAll?today:first;
@@ -268,7 +287,7 @@ async function fetchCalendarEvents(){
  else if(calendarMode==="week"){start=startOfWeek(calendarCursor);end=shiftDate(start,7)}
  else{start=new Date(calendarCursor.getFullYear(),calendarCursor.getMonth(),calendarCursor.getDate());end=shiftDate(start,1)}
  let items=[];
- for(const calendar of chosenCalendars()){let pageToken;do{const response=await window.gapi.client.calendar.events.list({calendarId:calendar.id,timeMin:start.toISOString(),timeMax:end.toISOString(),maxResults:250,orderBy:"startTime",singleEvents:true,...(searchRange?.query?{q:searchRange.query}:{}),...(pageToken?{pageToken}:{})});if(request!==calendarRequest||accessToken!==token)return;items.push(...(response.result.items||[]).filter(e=>e.start&&e.status!=="cancelled").map(e=>({...e,_calendarId:calendar.id,_calendarName:calendar.name})));pageToken=response.result.nextPageToken}while(pageToken)}
+ for(const calendar of chosenCalendars()){let pageToken;do{const response=await calendarClient().events.list({calendarId:calendar.id,timeMin:start.toISOString(),timeMax:end.toISOString(),maxResults:250,orderBy:"startTime",singleEvents:true,...(searchRange?.query?{q:searchRange.query}:{}),...(pageToken?{pageToken}:{})});if(request!==calendarRequest||accessToken!==token)return;items.push(...(response.result.items||[]).filter(e=>e.start&&e.status!=="cancelled").map(e=>({...e,_calendarId:calendar.id,_calendarName:calendar.name})));pageToken=response.result.nextPageToken}while(pageToken)}
  calendarEvents=items;eventsLoaded=true;refreshCategories();updateCategoryFilter();setCalendarStatus("Connected to Google Calendar.",true);renderCalendar();
  }catch(err){if(request!==calendarRequest||accessToken!==token)return;const detail=googleErrorText(err);const unauthorized=Number(err?.status||err?.result?.error?.code)===401;if(unauthorized){accessToken=null;localStorage.removeItem(GOOGLE_SESSION_KEY);window.gapi.client.setToken(null)}grid.innerHTML=`<p class="calendar-error">${safe(detail)}. ${unauthorized?"Reconnect Google Calendar.":"Try refreshing your calendar."}</p>`;setCalendarStatus(`Calendar load failed: ${detail}`,!unauthorized)}
 }
@@ -299,7 +318,7 @@ async function deleteEvent(series=false){
  const detail=series?"Delete the entire repeating series (all past and future occurrences)":event.recurringEventId?"Delete only this occurrence":"Delete this event";
  if(!confirm(detail+' of "'+(event.summary||"Untitled event")+'"? This removes it from Google Calendar.'+(event.attendees?.length?" Guests will be notified.":"")))return;
  setEventBusy(true);const button=$(series?"#deleteSeriesBtn":"#deleteEventBtn");const old=button.textContent;button.textContent="Deleting…";
- try{await window.gapi.client.calendar.events.delete({calendarId:eventCalendarId(event),eventId:target,sendUpdates:"all"});try{await removeRelatedTravelBlocks(eventCalendarId(event),event,series)}catch(err){alert("The event was deleted, but some linked travel blocks may remain in Google Calendar. Remove those blocks manually: "+googleErrorText(err))}$("#eventDialog").close();editEvent=null;await fetchCalendarEvents()}
+ try{await calendarClient().events.delete({calendarId:eventCalendarId(event),eventId:target,sendUpdates:"all"});try{await removeRelatedTravelBlocks(eventCalendarId(event),event,series)}catch(err){alert("The event was deleted, but some linked travel blocks may remain in Google Calendar. Remove those blocks manually: "+googleErrorText(err))}$("#eventDialog").close();editEvent=null;await fetchCalendarEvents()}
  catch(err){alert("Could not delete the event: "+googleErrorText(err))}
  finally{button.textContent=old;setEventBusy(false)}
 }
@@ -391,12 +410,12 @@ $("#eventForm").addEventListener("submit",async e=>{
  if(attachmentsDirty){resource.attachments=await mergeAttachments(existing);if(resource.attachments.length>MAX_ATTACHMENTS)throw new Error("Maximum 25 attachments per event.")}
  const attachmentFlag=attachmentsDirty?{supportsAttachments:true}:{};
  let saved;
- if(existing){saved=await window.gapi.client.calendar.events.patch({calendarId:eventCalendarId(existing),eventId:existing.id,resource,...attachmentFlag,...(existing.attendees?.length?{sendUpdates:"all"}:{})})}
- else{saved=await window.gapi.client.calendar.events.insert({calendarId:destination,resource,...attachmentFlag})}
+ if(existing){saved=await calendarClient().events.patch({calendarId:eventCalendarId(existing),eventId:existing.id,resource,...attachmentFlag,...(existing.attendees?.length?{sendUpdates:"all"}:{})})}
+ else{saved=await calendarClient().events.insert({calendarId:destination,resource,...attachmentFlag})}
  const plan=$("#eventAllDay").checked?emptyTravel():readTravelForm();
- if(plan.reserve||existing){
- try{const parent=saved?.result?.id?saved.result:existing?(await window.gapi.client.calendar.events.get({calendarId:destination,eventId:existing.id})).result:null;if(!parent?.id){if(plan.reserve||readTravel(existing).reserve)throw new Error("No event ID returned")}else await syncTravelBlocks(destination,parent,plan)}
- catch(err){alert("Your event was saved, but reserved blocks may be incomplete. Edit and save the original event again to retry. "+googleErrorText(err))}
+ if(plan.reserve||Object.keys(plan.alerts||{}).length||existing){
+ try{const parent=saved?.result?.id?saved.result:existing?(await calendarClient().events.get({calendarId:destination,eventId:existing.id})).result:null;if(!parent?.id){if(plan.reserve||Object.keys(plan.alerts||{}).length||readTravel(existing).reserve||Object.keys(readTravel(existing).alerts||{}).length)throw new Error("No event ID returned")}else await syncTravelBlocks(destination,parent,plan)}
+ catch(err){alert("Your event was saved, but linked blocks or buffer alerts may be incomplete. Edit and save the original event again to retry. "+googleErrorText(err))}
  }
  rememberCategory($("#eventCategory").value.trim().slice(0,80));if(!existing&&activeCalendar!=="__all__"&&$("#eventCalendar").value&&$("#eventCalendar").value!==activeCalendar){activeCalendar=$("#eventCalendar").value;localStorage.setItem(ACTIVE_CAL_KEY,activeCalendar);updateCalendarSelectors()}
  $("#eventDialog").close();e.target.reset();editEvent=null;syncTimeFields();if(!existing&&searchRange){searchRange=null;setSearchMode(false)}calendarCursor=new Date(t.date+"T12:00:00");selectedDate=new Date(calendarCursor);await fetchCalendarEvents()
