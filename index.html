@@ -24,7 +24,10 @@
 .travel-section>summary{cursor:pointer;font-weight:650;font-size:.9rem}.travel-content,#travelFields{display:grid;gap:10px;margin-top:10px}.travel-field-row{display:grid;grid-template-columns:minmax(0,1fr) 85px;gap:8px}.travel-field-row input{min-width:0}.travel-preview-row{display:flex;flex-direction:column;gap:3px;padding:8px 0;border-top:1px solid #e8e1d7;font-size:.8rem}.travel-preview-row span{color:#776f64}.travel-map-link{text-align:center;text-decoration:none;display:block}.event-directions{font-size:.75rem;color:inherit;text-decoration:underline;display:inline-block;margin-top:4px}.travel-summary{font-weight:600}
 
 .agenda-event[data-details-event]{cursor:pointer}.event-title-button{display:block;border:0;background:none;color:inherit;font:inherit;font-weight:700;text-align:left;padding:0;cursor:pointer;overflow-wrap:anywhere;max-width:100%}.event-title-button:focus-visible{outline:2px solid #9b7752;outline-offset:3px}.calendar-event-chip[data-details-event]{cursor:pointer}#eventDetailsDialog{border:0;border-radius:18px;padding:20px;width:min(92vw,480px);max-height:85vh;overflow:auto;box-shadow:0 20px 70px #0003;background:#fff;color:#302c27}#eventDetailsDialog::backdrop{background:#19171388}#eventDetailsDialog .dialog-top{align-items:flex-start}#eventDetailsTitle{font-size:1.35rem;overflow-wrap:anywhere;margin:0}#eventDetailsContent{display:grid;gap:13px}.details-date{font-size:.9rem;font-weight:600;margin:0}.details-meta{font-size:.78rem;color:#776f64;margin:0}#eventDetailsContent section{border-top:1px solid #e8e1d7;padding-top:10px;display:grid;gap:7px}#eventDetailsContent h3{font-size:.92rem;margin:0}#eventDetailsContent p,#eventDetailsContent ul{font-size:.83rem;margin:0;overflow-wrap:anywhere}#eventDetailsContent ul{padding-left:18px}#eventDetailsContent a{text-decoration:underline;color:inherit}.details-notes{white-space:pre-wrap}.details-count{float:right;font-weight:400;color:#776f64;font-size:.72rem}.details-task{display:flex;align-items:center;gap:10px;font-size:.9rem;padding:5px 0}.details-task input{width:18px;height:18px;flex-shrink:0}.details-progress{height:5px;background:#eee9e2;border-radius:5px;overflow:hidden}.details-progress span{height:100%;display:block;background:#827759}.details-actions{display:flex;justify-content:flex-end;gap:8px;flex-wrap:wrap;margin-top:12px}#eventDetailsDialog [hidden],#eventDetailsStatus:empty{display:none!important}
-.buffer-alert-row{display:grid;grid-template-columns:1fr 1fr;gap:8px;align-items:end;margin-top:-4px}.buffer-alert-row label{font-size:.78rem;min-width:0}.buffer-alert-row input,.buffer-alert-row select{min-width:0;width:100%}.buffer-alert-row [hidden]{display:none!important}</style></head>
+.buffer-alert-row{display:grid;grid-template-columns:1fr 1fr;gap:8px;align-items:end;margin-top:-4px}.buffer-alert-row label{font-size:.78rem;min-width:0}.buffer-alert-row input,.buffer-alert-row select{min-width:0;width:100%}.buffer-alert-row [hidden]{display:none!important}/* Keep regular event styling unchanged; mark linked travel and buffer entries by shape. */
+.agenda-event.buffer-entry{border:2px dotted var(--event-color,#9b7752);border-radius:9px;margin:4px 0;padding:8px;box-sizing:border-box}
+.calendar-event-chip.buffer-entry{border:1px dotted var(--event-color,#9b7752);border-radius:4px;box-sizing:border-box}
+</style></head>
 <body>
   <div class="app-shell">
     <header class="topbar">
@@ -86,7 +89,7 @@
 <p class="fine-print" id="eventEditNote" aria-live="polite"></p><button class="primary full" id="saveEventBtn" type="submit">Save to Google Calendar</button><button class="danger full" id="deleteEventBtn" type="button" hidden>Delete event</button><button class="danger full" id="deleteSeriesBtn" type="button" hidden>Delete entire series</button></form></dialog>
   <script src="https://accounts.google.com/gsi/client" async defer></script>
   <script src="https://apis.google.com/js/api.js" async defer></script>
-  <script src="app.js?v=16"></script>
+  <script src="app.js?v=17"></script>
 
 <section id="calendarPrintArea" aria-hidden="true"></section></body>
 </html>
