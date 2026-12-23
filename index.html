@@ -60,7 +60,7 @@
   <dialog id="eventDialog"><form id="eventForm"><div class="dialog-top"><div><p class="eyebrow">ADD TO YOUR SCHEDULE</p><h2>New event</h2></div><button class="close-button" type="button" id="closeEventDialog" aria-label="Close">×</button></div><label>Event title<input id="eventTitle" maxlength="120" placeholder="e.g. Dentist appointment" required></label><label>Date<input id="eventDate" type="date" required></label><label class="event-all-day"><input id="eventAllDay" type="checkbox"> All-day event</label><div class="event-time-fields" id="eventTimeFields"><label>Start time<input id="eventStart" type="time" value="09:00" required></label><label>End time<input id="eventEnd" type="time" value="10:00" required></label></div><label>Location <span class="optional-label">(optional)</span><input id="eventLocation" maxlength="200" placeholder="Add a location"></label><label>Description <span class="optional-label">(optional)</span><textarea id="eventDescription" rows="3" maxlength="1000" placeholder="Add details"></textarea></label><button class="primary full" id="saveEventBtn" type="submit">Save to Google Calendar</button></form></dialog>
   <script src="https://accounts.google.com/gsi/client" async defer></script>
   <script src="https://apis.google.com/js/api.js" async defer></script>
-  <script src="app.js"></script>
+  <script src="app.js?v=7"></script>
   <script>document.getElementById("closeEventDialog").addEventListener("click",()=>document.getElementById("eventDialog").close());</script>
 </body>
 </html>
