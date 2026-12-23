@@ -2,7 +2,7 @@ const $=s=>document.querySelector(s), $$=s=>[...document.querySelectorAll(s)];
 const KEY="myLifeHQ.v1", VIEW_KEY="myLifeHQ.lastView.v1";
 let data=JSON.parse(localStorage.getItem(KEY)||'{"tasks":[],"goals":[],"notes":""}');
 let filter="open",category="All",tokenClient=null,gapiReady=false,accessToken=null;
-let calendarMode="month",calendarCursor=new Date(),selectedDate=new Date();
+let calendarMode="month",calendarCursor=new Date(),selectedDate=new Date(),scheduleLayout="grid";
 const GOOGLE_SESSION_KEY="myLifeHQ.googleSession.v2";
 const CLIENT_ID="538397135883-jcuc1iei6dvt44j4supbh2r3712tm9io.apps.googleusercontent.com";
 const SCOPES="https://www.googleapis.com/auth/calendar.events.owned";
@@ -15,7 +15,7 @@ const dateKey=d=>`${d.getFullYear()}-${String(d.getMonth()+1).padStart(2,"0")}-$
 const dateLabel=d=>d?new Date(d+"T12:00:00").toLocaleDateString(undefined,{month:"short",day:"numeric"}):"";
 function renderTasks(target,items){const el=$(target);if(!items.length){el.className="task-list empty-state";el.textContent="Nothing here yet. Add a task when it comes to mind.";return}el.className="task-list";el.innerHTML=items.map(t=>`<div class="task-row"><input type="checkbox" data-check="${t.id}" ${t.done?"checked":""}><span class="task-text ${t.done?"done":""}">${safe(t.title)}</span><span class="task-date">${dateLabel(t.date)}</span><button class="delete-task" data-delete="${t.id}" aria-label="Delete task">×</button></div>`).join("")}
 function render(){const open=data.tasks.filter(t=>!t.done);$("#openCount").textContent=open.length;$("#goalCount").textContent=data.goals.length;const today=dateKey(new Date());$("#todayDate").textContent=new Date().toLocaleDateString(undefined,{weekday:"long",month:"long",day:"numeric"}).toUpperCase();renderTasks("#todayTasks",open.filter(t=>!t.date||t.date<=today).slice(0,3));let items=filter==="open"?open:filter==="done"?data.tasks.filter(t=>t.done):data.tasks;renderTasks("#allTasks",items);const cats=["All","Career","Money","Education","Health & wellness","Travel","Lifestyle","Personal development","Relationships","Home","Experiences & hobbies"];$("#categoryPills").innerHTML=cats.map(c=>`<button class="pill ${category===c?"active":""}" data-category="${safe(c)}">${safe(c)}</button>`).join("");const goals=data.goals.filter(g=>category==="All"||g.category===category);$("#goalGrid").className=goals.length?"goal-grid":"goal-grid empty-state";$("#goalGrid").innerHTML=goals.length?goals.map(g=>`<article class="goal-card"><div class="goal-art">✧</div><h3>${safe(g.title)}</h3><p>${safe(g.why||"A goal worth making space for.")}</p><small>${safe(g.category)}${g.next?" · Next: "+safe(g.next):""}</small></article>`).join(""):"No goals in this category yet."}
-function showView(name,persist=true){$$('.view').forEach(v=>v.classList.toggle('active',v.id===name+'View'));$$('.nav-item').forEach(b=>b.classList.toggle('active',b.dataset.view===name));if(persist)localStorage.setItem(VIEW_KEY,name);window.scrollTo(0,0)}
+function showView(name,persist=true){$$('.view').forEach(v=>v.classList.toggle('active',v.id===name+'View'));$$('.nav-item').forEach(b=>b.classList.toggle('active',b.dataset.view===name));if(persist)localStorage.setItem(VIEW_KEY,name);window.scrollTo(0,0);if(name==="calendar"){updateNowLine();const sc=$("#timelineScroll");if(sc?.clientHeight&&!sc.dataset.positioned)positionTimeline()}}
 $$('.nav-item').forEach(b=>b.addEventListener('click',()=>showView(b.dataset.view)));$$('[data-go]').forEach(b=>b.addEventListener('click',()=>showView(b.dataset.go)));
 $("#taskForm").addEventListener("submit",e=>{e.preventDefault();const title=$("#taskInput").value.trim();if(!title)return;data.tasks.unshift({id:crypto.randomUUID(),title,date:$("#taskDate").value,done:false});save();$("#taskInput").value="";$("#taskDate").value="";render()});
 document.addEventListener("change",e=>{if(e.target.matches("[data-check]")){const t=data.tasks.find(x=>x.id===e.target.dataset.check);if(t)t.done=e.target.checked;save();render()}});
@@ -276,7 +276,58 @@ function monthAgenda(){
 }
 function renderMonth(){const first=monthStart(calendarCursor),gridStart=startOfWeek(first),today=dateKey(new Date()),selected=dateKey(selectedDate);let cells="";for(let i=0;i<42;i++){const d=shiftDate(gridStart,i),key=dateKey(d),ev=eventsForDay(d);cells+=`<button class="month-cell ${d.getMonth()!==calendarCursor.getMonth()?"outside":""} ${key===selected?"selected":""} ${key===today?"today":""}" data-select-date="${key}"><span class="cell-number">${d.getDate()}</span><span class="cell-events">${ev.slice(0,2).map(e=>`<span class="calendar-event-chip colored-chip${isTravelBlock(e)?" buffer-entry":""}" data-details-event="${safe(eventKey(e))}"${colorStyle(e)}>${safe(e.summary||"(No title)")}</span>`).join("")}${ev.length>2?`<small>+${ev.length-2} more</small>`:""}</span></button>`}const agenda=eventsForDay(selectedDate);$("#calendarGrid").innerHTML=`<div class="calendar-weekdays">${["Sun","Mon","Tue","Wed","Thu","Fri","Sat"].map(x=>`<span>${x}</span>`).join("")}</div><div class="month-cells">${cells}</div><div class="selected-day-agenda"><div class="selected-agenda-heading"><strong>${selectedDate.toLocaleDateString(undefined,{weekday:"long",month:"long",day:"numeric"})}</strong><button class="text-button" id="addSelectedDayEvent">＋ Add event</button></div>${agenda.length?`<div class="agenda-events">${agenda.map(eventMarkup).join("")}</div>`:`<p class="calendar-empty-day">No events scheduled for this date.</p>`}</div>${monthAgenda()}`;$("#addSelectedDayEvent").addEventListener("click",()=>openEventDialog(selectedDate))}
 function renderAgenda(mode){const start=mode==="week"?startOfWeek(calendarCursor):new Date(calendarCursor.getFullYear(),calendarCursor.getMonth(),calendarCursor.getDate());const count=mode==="week"?7:1;let html="";for(let i=0;i<count;i++){const d=shiftDate(start,i),ev=eventsForDay(d);html+=`<section class="agenda-day ${dateKey(d)===dateKey(new Date())?"today":""}"><div class="agenda-day-heading"><strong>${d.toLocaleDateString(undefined,{weekday:"long",month:"short",day:"numeric"})}</strong><button class="text-button" data-add-date="${dateKey(d)}">＋ Add</button></div>${ev.length?`<div class="agenda-events">${ev.map(eventMarkup).join("")}</div>`:`<p class="calendar-empty-day">No events scheduled.</p>`}</section>`}$("#calendarGrid").innerHTML=`<div class="agenda-view">${html}</div>`;$$("[data-add-date]").forEach(b=>b.addEventListener("click",()=>openEventDialog(new Date(b.dataset.addDate+"T12:00:00"))))}
-function renderCalendar(){if(!accessToken)return;if(searchRange){renderSearch();return}const title=$("#calendarRangeTitle");if(calendarMode==="month"){title.textContent=calendarCursor.toLocaleDateString(undefined,{month:"long",year:"numeric"});renderMonth()}else if(calendarMode==="week"){const s=startOfWeek(calendarCursor),e=shiftDate(s,6);title.textContent=`${s.toLocaleDateString(undefined,{month:"short",day:"numeric"})} – ${e.toLocaleDateString(undefined,{month:"short",day:"numeric",year:"numeric"})}`;renderAgenda("week")}else{title.textContent=calendarCursor.toLocaleDateString(undefined,{weekday:"long",month:"long",day:"numeric",year:"numeric"});renderAgenda("day")}}
+// Wall-clock minutes on a local calendar day. Clip overnight events to each day's bounds.
+function minuteOfDay(d){return d.getHours()*60+d.getMinutes()+d.getSeconds()/60}
+function timedSegments(day,events){
+ const start=new Date(day.getFullYear(),day.getMonth(),day.getDate()),end=shiftDate(start,1);
+ const items=events.filter(e=>!e.start.date).map(e=>{
+ const a=eventStart(e),b=eventEnd(e),top=a<=start?0:minuteOfDay(a),bottom=b>=end?1440:minuteOfDay(b);
+ const visualTop=Math.max(0,Math.min(1439,top)),visualEnd=Math.min(1440,Math.max(bottom,visualTop+20));
+ return {event:e,top:visualTop,end:visualEnd,actualTop:top,actualEnd:bottom,lane:0,lanes:1};
+ }).filter(x=>Number.isFinite(x.top)&&Number.isFinite(x.end)).sort((a,b)=>a.top-b.top||b.end-a.end);
+ let group=[],laneEnds=[],groupEnd=-1;
+ function finish(){for(const x of group)x.lanes=laneEnds.length;group=[];laneEnds=[];groupEnd=-1}
+ for(const x of items){if(x.top>=groupEnd)finish();let lane=laneEnds.findIndex(t=>t<=x.top);if(lane<0)lane=laneEnds.length;laneEnds[lane]=x.end;x.lane=lane;group.push(x);groupEnd=Math.max(groupEnd,x.end)}
+ finish();return items;
+}
+function timelineClock(d){return d.toLocaleTimeString([],{hour:"numeric",minute:"2-digit"})}
+function timelineSlotMarkup(x){const e=x.event,clr=EVENT_COLORS[String(e.colorId||"")]||"#9b7752",time=timelineClock(eventStart(e))+" – "+timelineClock(eventEnd(e));
+ return `<button type="button" class="timeline-event${isTravelBlock(e)?" buffer-entry":""}" data-details-event="${safe(eventKey(e))}" aria-label="${safe((e.summary||"Untitled event")+", "+time)}" title="${safe((e.summary||"Untitled event")+" · "+time)}" style="--event-color:${clr};top:${x.top/14.4}%;height:${(x.end-x.top)/14.4}%;left:${x.lane*100/x.lanes}%;width:${100/x.lanes}%"><strong>${safe(e.summary||"(No title)")}</strong><small>${safe(time)}</small></button>`;
+}
+function updateNowLine(now=new Date()){
+ const key=dateKey(now),top=minuteOfDay(now)/14.4;
+ for(const line of $$("[data-now-date]")){line.hidden=line.dataset.nowDate!==key;line.style.top=top+"%";line.querySelector("span").textContent=timelineClock(now)}
+ const jump=$("#timelineNow");if(jump?.dataset?.dates)jump.hidden=!jump.dataset.dates.split(",").includes(key);
+}
+function positionTimeline(forceNow=false){
+ const sc=$("#timelineScroll");if(!sc?.clientHeight)return;
+ const columns=$$(".timeline-column"),now=new Date(),today=columns.find(c=>c.dataset.timelineDate===dateKey(now)),selected=columns.find(c=>c.dataset.timelineDate===dateKey(selectedDate));
+ if(forceNow&&!today)return;
+ const column=forceNow?today:selected||today||columns[0];if(!column)return;
+ const first=column.querySelector(".timeline-event");
+ const minutes=column===today?minuteOfDay(now):first?parseFloat(first.style.top)*14.4:8*60;
+ sc.scrollTop=Math.max(0,minutes-110);
+ if(sc.scrollWidth>sc.clientWidth){const offset=column.getBoundingClientRect().left-sc.getBoundingClientRect().left+sc.scrollLeft;sc.scrollLeft=Math.max(0,offset-48)}
+ sc.dataset.positioned="yes";
+}
+function renderTimeline(mode){
+ const start=mode==="week"?startOfWeek(calendarCursor):new Date(calendarCursor.getFullYear(),calendarCursor.getMonth(),calendarCursor.getDate()),days=Array.from({length:mode==="week"?7:1},(_,i)=>shiftDate(start,i)),today=dateKey(new Date()),key=mode+":"+dateKey(start);
+ const old=$("#timelineScroll"),same=old?.dataset?.range===key,scrollTop=old?.scrollTop||0,scrollLeft=old?.scrollLeft||0,positioned=old?.dataset?.positioned;
+ const dayData=days.map(d=>({d,events:eventsForDay(d)}));
+ const heads=dayData.map(({d})=>`<div class="timeline-day-head ${dateKey(d)===today?"current-day":""}">${mode==="week"?`<button type="button" class="timeline-day-label" data-timeline-day="${dateKey(d)}" aria-label="Open ${safe(d.toLocaleDateString(undefined,{weekday:"long",month:"long",day:"numeric"}))}">${safe(d.toLocaleDateString(undefined,{weekday:"short"}))} <strong>${d.getDate()}</strong></button>`:`<span class="timeline-day-label">${safe(d.toLocaleDateString(undefined,{weekday:"short"}))} <strong>${d.getDate()}</strong></span>`}<button type="button" class="timeline-add" data-timeline-add="${dateKey(d)}" aria-label="Add event on ${safe(d.toLocaleDateString())}">＋</button></div>`).join("");
+ const allDay=dayData.map(({events})=>`<div class="timeline-all-day">${events.filter(e=>e.start.date).map(e=>`<button type="button" class="timeline-all-event colored-chip" data-details-event="${safe(eventKey(e))}"${colorStyle(e)}>${safe(e.summary||"(No title)")}</button>`).join("")}</div>`).join("");
+ const hours=Array.from({length:24},(_,i)=>`<span style="top:${i/24*100}%">${i===0?"12 AM":i===12?"12 PM":i%12+(i<12?" AM":" PM")}</span>`).join("");
+ const cols=dayData.map(({d,events})=>`<div class="timeline-column ${dateKey(d)===today?"current-day":""}" data-timeline-date="${dateKey(d)}">${timedSegments(d,events).map(timelineSlotMarkup).join("")}<div class="timeline-now-line" data-now-date="${dateKey(d)}" hidden><span></span></div></div>`).join("");
+ $("#calendarGrid").innerHTML=`<div class="timeline-controls"><button type="button" class="text-button" id="scheduleLayoutToggle">List view</button><button type="button" class="text-button" id="timelineNow" data-dates="${days.map(dateKey).join(",")}" ${days.some(d=>dateKey(d)===today)?"":"hidden"}>Jump to now</button></div><div class="timeline-scroll" id="timelineScroll" data-range="${key}" tabindex="0" aria-label="${mode==="week"?"Weekly":"Daily"} calendar, scroll to see hours"><div class="timeline-board ${mode==="week"?"week-board":"day-board"}" style="--days:${days.length}"><div class="timeline-sticky"><div class="timeline-grid timeline-head"><div class="timeline-gutter"></div>${heads}</div><div class="timeline-grid timeline-allday-row"><div class="timeline-gutter">All day</div>${allDay}</div></div><div class="timeline-grid timeline-hours"><div class="timeline-gutter timeline-hour-labels">${hours}</div>${cols}</div></div></div>${mode==="week"?'<p class="timeline-hint">Swipe across to see the whole week. Scroll down for later hours.</p>':""}`;
+ updateNowLine();const sc=$("#timelineScroll");if(same&&positioned){sc.scrollTop=scrollTop;sc.scrollLeft=scrollLeft;sc.dataset.positioned="yes"}else positionTimeline();
+}
+function renderSchedule(mode){
+ if(scheduleLayout==="grid"){renderTimeline(mode);return}
+ renderAgenda(mode);$("#calendarGrid").insertAdjacentHTML("afterbegin",'<div class="timeline-controls"><button type="button" class="text-button" id="scheduleLayoutToggle">Hourly calendar</button></div>');
+}
+setInterval(updateNowLine,30000);
+document.addEventListener("visibilitychange",()=>{if(!document.hidden)updateNowLine()});
+function renderCalendar(){if(!accessToken)return;if(searchRange){renderSearch();return}const title=$("#calendarRangeTitle");if(calendarMode==="month"){title.textContent=calendarCursor.toLocaleDateString(undefined,{month:"long",year:"numeric"});renderMonth()}else if(calendarMode==="week"){const s=startOfWeek(calendarCursor),e=shiftDate(s,6);title.textContent=`${s.toLocaleDateString(undefined,{month:"short",day:"numeric"})} – ${e.toLocaleDateString(undefined,{month:"short",day:"numeric",year:"numeric"})}`;renderSchedule("week")}else{title.textContent=calendarCursor.toLocaleDateString(undefined,{weekday:"long",month:"long",day:"numeric",year:"numeric"});renderSchedule("day")}}
 async function fetchCalendarEvents(){
  if(!accessToken||!gapiReady)return;
  const request=++calendarRequest, token=accessToken, grid=$("#calendarGrid");
@@ -361,6 +412,11 @@ $("#calendarPrev").addEventListener("click",()=>{calendarCursor=calendarMode==="
 $("#calendarNext").addEventListener("click",()=>{calendarCursor=calendarMode==="month"?new Date(calendarCursor.getFullYear(),calendarCursor.getMonth()+1,1):shiftDate(calendarCursor,calendarMode==="week"?7:1);selectedDate=new Date(calendarCursor);monthShowAll=false;fetchCalendarEvents()});
 $("#calendarToday").addEventListener("click",()=>{calendarCursor=new Date();selectedDate=new Date();monthShowAll=false;fetchCalendarEvents()});
 $("#calendarGrid").addEventListener("click",e=>{
+ if(e.target.closest("#scheduleLayoutToggle")){scheduleLayout=scheduleLayout==="grid"?"list":"grid";renderCalendar();return}
+ if(e.target.closest("#timelineNow")){updateNowLine();positionTimeline(true);return}
+ const add=e.target.closest("[data-timeline-add]");if(add){openEventDialog(new Date(add.dataset.timelineAdd+"T12:00:00"));return}
+ const day=e.target.closest("[data-timeline-day]");if(day&&calendarMode==="week"){selectedDate=new Date(day.dataset.timelineDay+"T12:00:00");calendarCursor=new Date(selectedDate);calendarMode="day";$$("[data-calendar-mode]").forEach(x=>x.classList.toggle("active",x.dataset.calendarMode==="day"));fetchCalendarEvents();return}
+
 
  const dupe=e.target.closest("[data-duplicate-event]");if(dupe){const event=calendarEvents.find(x=>eventKey(x)===dupe.dataset.duplicateEvent);if(event)duplicateEvent(event);return}
  const edit=e.target.closest("[data-edit-event]");if(edit){const event=calendarEvents.find(x=>eventKey(x)===edit.dataset.editEvent);if(event)openEventDialog(selectedDate,event);return}
