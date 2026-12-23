@@ -1,0 +1,109 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width,initial-scale=1,viewport-fit=cover">
+  <meta name="theme-color" content="#f6f1e9">
+  <meta name="description" content="A private, visual home base for your goals, tasks, and everyday life.">
+  <link rel="manifest" href="manifest.webmanifest">
+  <link rel="apple-touch-icon" href="icon-192.png">
+  <link rel="stylesheet" href="styles.css">
+  <title>My Life HQ</title>
+</head>
+<body>
+  <div class="app-shell">
+    <header class="topbar">
+      <div>
+        <div class="eyebrow">YOUR PERSONAL COMMAND CENTER</div>
+        <div class="brand">my life <span>hq.</span></div>
+      </div>
+      <button class="icon-button" id="settingsBtn" aria-label="Settings">⚙</button>
+    </header>
+
+    <main>
+      <section class="view active" id="todayView">
+        <div class="greeting-row">
+          <div><p class="eyebrow" id="todayDate"></p><h1>Make today<br><em>count.</em></h1></div>
+          <div class="sun-mark">✳</div>
+        </div>
+        <div class="summary-grid">
+          <article class="summary-card dark"><span>OPEN TASKS</span><strong id="openCount">0</strong><small>One step at a time.</small></article>
+          <article class="summary-card"><span>ACTIVE GOALS</span><strong id="goalCount">0</strong><small>Keep the big picture close.</small></article>
+        </div>
+        <div class="section-heading"><div><p class="eyebrow">FOCUS</p><h2>Today's priorities</h2></div><button class="text-button" data-go="tasks">See all</button></div>
+        <div id="todayTasks" class="task-list empty-state">Your next steps will show up here.</div>
+        <div class="section-heading"><div><p class="eyebrow">ON THE HORIZON</p><h2>Coming up</h2></div><button class="text-button" data-go="calendar">Calendar</button></div>
+        <div class="calendar-card">
+          <div class="calendar-icon">▦</div><div><strong>Google Calendar</strong><p>Connect your calendar in the next setup step.</p></div><span class="status-dot"></span>
+        </div>
+        <div class="quote-card">Small steps, repeated consistently, become a different life.</div>
+      </section>
+
+      <section class="view" id="visionView">
+        <div class="page-intro"><p class="eyebrow">THE BIG PICTURE</p><h1>Your vision<br><em>in motion.</em></h1><p>Keep the reason visible. Turn it into a next step.</p></div>
+        <div class="section-heading"><div><p class="eyebrow">YOUR LIFE CATEGORIES</p><h2>Goals</h2></div><button class="primary small" id="addGoalBtn">＋ Add goal</button></div>
+        <div class="category-pills" id="categoryPills"></div>
+        <div id="goalGrid" class="goal-grid empty-state">Your vision board starts with one goal that matters to you.</div>
+      </section>
+
+      <section class="view" id="tasksView">
+        <div class="page-intro"><p class="eyebrow">CAPTURE IT. THEN DO IT.</p><h1>Tasks &<br><em>priorities.</em></h1><p>A simple place for the things you don't want to forget.</p></div>
+        <form id="taskForm" class="capture-form">
+          <input id="taskInput" maxlength="100" placeholder="Add a task..." required>
+          <input id="taskDate" type="date" aria-label="Due date">
+          <button class="primary" type="submit">Add task</button>
+        </form>
+        <div class="filter-row"><button class="filter active" data-filter="open">To do</button><button class="filter" data-filter="done">Completed</button><button class="filter" data-filter="all">All</button></div>
+        <div id="allTasks" class="task-list empty-state">Nothing here yet. Add a task above.</div>
+      </section>
+
+      <section class="view" id="calendarView">
+        <div class="page-intro"><p class="eyebrow">YOUR TIME, AT A GLANCE</p><h1>Calendar<br><em>connection.</em></h1><p>Your Google Calendar will be the source of truth for appointments and scheduled events.</p></div>
+        <div class="integration-card">
+          <div class="google-mark">G</div>
+          <div class="integration-copy"><strong>Google Calendar</strong><p>Not connected yet. We'll connect it securely using Google's sign-in flow. Your password will never be stored in this app.</p></div>
+          <span class="coming">NEXT STEP</span>
+        </div>
+        <div class="note-card"><strong>What will sync</strong><ul><li>Existing Google Calendar events displayed in this app.</li><li>New events created in Google Calendar appear here.</li><li>Tasks remain in your personal app unless we later enable Google Tasks sync.</li></ul></div>
+        <p class="fine-print">Calendar access requires you to authorize this app with Google. We haven't requested access or stored any credentials.</p>
+      </section>
+
+      <section class="view" id="notesView">
+        <div class="page-intro"><p class="eyebrow">A PLACE TO PUT IT</p><h1>Quick<br><em>notes.</em></h1><p>Ideas, reminders to yourself, and things to come back to.</p></div>
+        <textarea id="notesArea" class="notes-area" placeholder="Get it out of your head and onto the page..."></textarea>
+        <p class="save-hint" id="notesStatus">Saved on this device automatically.</p>
+      </section>
+    </main>
+
+    <nav class="bottom-nav" aria-label="Main navigation">
+      <button class="nav-item active" data-view="today"><span>⌂</span>Today</button>
+      <button class="nav-item" data-view="vision"><span>✧</span>Vision</button>
+      <button class="nav-item" data-view="tasks"><span>✓</span>Tasks</button>
+      <button class="nav-item" data-view="calendar"><span>▦</span>Calendar</button>
+      <button class="nav-item" data-view="notes"><span>✎</span>Notes</button>
+    </nav>
+  </div>
+
+  <dialog id="goalDialog">
+    <form method="dialog" id="goalForm">
+      <div class="dialog-top"><div><p class="eyebrow">MAKE IT REAL</p><h2>Add a goal</h2></div><button class="close-button" value="cancel" aria-label="Close">×</button></div>
+      <label>Goal title<input id="goalTitle" maxlength="70" placeholder="e.g. Move into project coordination" required></label>
+      <label>Category<select id="goalCategory"><option>Career</option><option>Money</option><option>Education</option><option>Health & wellness</option><option>Travel</option><option>Lifestyle</option><option>Personal development</option><option>Relationships</option><option>Home</option><option>Experiences & hobbies</option></select></label>
+      <label>Why does it matter?<textarea id="goalWhy" rows="2" placeholder="The reason this matters to me..."></textarea></label>
+      <label>Next action<input id="goalNext" maxlength="100" placeholder="The very next thing to do"></label>
+      <button class="primary full" type="submit">Save goal</button>
+    </form>
+  </dialog>
+
+  <dialog id="settingsDialog">
+    <form method="dialog">
+      <div class="dialog-top"><div><p class="eyebrow">YOUR SPACE</p><h2>Settings</h2></div><button class="close-button" value="cancel">×</button></div>
+      <p class="dialog-copy">This first version stores your goals, tasks, and notes locally in this browser on this device. They are not uploaded to a server.</p>
+      <button class="secondary full" id="exportBtn" type="button">Export my data</button>
+      <button class="danger full" id="clearBtn" type="button">Clear all local data</button>
+      <p class="fine-print">Keep an export if you enter information you don't want to lose. Clearing browser data can also remove locally saved information.</p>
+    </form>
+  </dialog>
+  <script src="app.js"></script>
+</body>
+</html>
