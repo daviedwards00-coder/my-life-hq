@@ -14,15 +14,15 @@ const safe=s=>String(s||"").replace(/[&<>"']/g,c=>({"&":"&amp;","<":"&lt;",">":"
 const dateKey=d=>`${d.getFullYear()}-${String(d.getMonth()+1).padStart(2,"0")}-${String(d.getDate()).padStart(2,"0")}`;
 const dateLabel=d=>d?new Date(d+"T12:00:00").toLocaleDateString(undefined,{month:"short",day:"numeric"}):"";
 function renderTasks(target,items){renderRichTaskList(target,items)}
-function render(){const open=data.tasks.filter(t=>!t.done);$("#openCount").textContent=open.length;$("#goalCount").textContent=data.goals.length;const today=dateKey(new Date());$("#todayDate").textContent=new Date().toLocaleDateString(undefined,{weekday:"long",month:"long",day:"numeric"}).toUpperCase();renderTasks("#todayTasks",open.filter(t=>!t.date||t.date<=today).sort(taskSort).slice(0,3));renderTagFilter();let items=data.tasks.filter(taskMatchesView).filter(t=>(!taskTagFilter||t.tags?.includes(taskTagFilter))&&(!taskListFilter||t.list===taskListFilter)).sort(taskSort);renderTasks("#allTasks",items);renderCalendarTaskList();const cats=["All","Career","Money","Education","Health & wellness","Travel","Lifestyle","Personal development","Relationships","Home","Experiences & hobbies"];$("#categoryPills").innerHTML=cats.map(c=>`<button class="pill ${category===c?"active":""}" data-category="${safe(c)}">${safe(c)}</button>`).join("");const goals=data.goals.filter(g=>category==="All"||g.category===category);$("#goalGrid").className=goals.length?"goal-grid":"goal-grid empty-state";$("#goalGrid").innerHTML=goals.length?goals.map(g=>`<article class="goal-card"><div class="goal-art">✧</div><h3>${safe(g.title)}</h3><p>${safe(g.why||"A goal worth making space for.")}</p><small>${safe(g.category)}${g.next?" · Next: "+safe(g.next):""}</small></article>`).join(""):"No goals in this category yet."}
-function showView(name,persist=true){$$('.view').forEach(v=>v.classList.toggle('active',v.id===name+'View'));$$('.nav-item').forEach(b=>b.classList.toggle('active',b.dataset.view===name));if(persist)localStorage.setItem(VIEW_KEY,name);window.scrollTo(0,0);if(name==="tasks")loadCalendarTasks();if(name==="calendar"){updateNowLine();const sc=$("#timelineScroll");if(sc?.clientHeight&&!sc.dataset.positioned)positionTimeline()}}
+function render(){const open=data.tasks.filter(t=>!t.done);$("#openCount").textContent=open.length;$("#goalCount").textContent=data.goals.length;const today=dateKey(new Date());$("#todayDate").textContent=new Date().toLocaleDateString(undefined,{weekday:"long",month:"long",day:"numeric"}).toUpperCase();renderTasks("#todayTasks",open.filter(t=>!t.date||t.date<=today).sort(taskSort).slice(0,3));renderTagFilter();let items=data.tasks.filter(taskMatchesView).filter(t=>(!taskTagFilter||t.tags?.includes(taskTagFilter))&&(!taskListFilter||t.list===taskListFilter)).sort(taskSort);renderTasks("#allTasks",items);renderCalendarTaskList();renderVision();if(goalDetailId&&$("#goalDetailsDialog").open)renderGoalDetails()}
+function showView(name,persist=true){$$('.view').forEach(v=>v.classList.toggle('active',v.id===name+'View'));$$('.nav-item').forEach(b=>b.classList.toggle('active',b.dataset.view===name));if(persist)localStorage.setItem(VIEW_KEY,name);window.scrollTo(0,0);if(name==="tasks")loadCalendarTasks();if(name==="vision")queueVisionSync(true);if(name==="calendar"){updateNowLine();const sc=$("#timelineScroll");if(sc?.clientHeight&&!sc.dataset.positioned)positionTimeline()}}
 $$('.nav-item').forEach(b=>b.addEventListener('click',()=>showView(b.dataset.view)));$$('[data-go]').forEach(b=>b.addEventListener('click',()=>showView(b.dataset.go)));
 $("#taskForm").addEventListener("submit",e=>{e.preventDefault();const title=$("#taskInput").value.trim();if(!title)return;openTaskEditor(null,{title,date:$("#taskDate").value})});
 document.addEventListener("change",e=>{if(e.target.matches("[data-check]")){completeRichTask(e.target.dataset.check,e.target.checked)}});
 document.addEventListener("click",e=>{const editTask=e.target.closest("[data-edit-task]");if(editTask){const task=data.tasks.find(t=>t.id===editTask.dataset.editTask);if(task)openTaskEditor(task);return}const del=e.target.closest("[data-delete]");if(del&&confirm("Delete this task on all synced devices?")){data.tasks=data.tasks.filter(t=>t.id!==del.dataset.delete);save();render()}const cat=e.target.closest("[data-category]");if(cat){category=cat.dataset.category;render()}const f=e.target.closest("[data-filter]");if(f){filter=f.dataset.filter;$$('.filter').forEach(x=>x.classList.toggle('active',x===f));render()}});
-$("#addGoalBtn").addEventListener("click",()=>$("#goalDialog").showModal());$("#goalForm").addEventListener("submit",e=>{e.preventDefault();data.goals.push({id:crypto.randomUUID(),title:$("#goalTitle").value.trim(),category:$("#goalCategory").value,why:$("#goalWhy").value.trim(),next:$("#goalNext").value.trim()});save();e.target.reset();$("#goalDialog").close();render()});
+
 $("#notesArea").value=data.notes||"";$("#notesArea").addEventListener("input",()=>{data.notes=$("#notesArea").value;save();$("#notesStatus").textContent="Saved on this device automatically."});
-$("#settingsBtn").addEventListener("click",()=>$("#settingsDialog").showModal());$("#exportBtn").addEventListener("click",()=>{const blob=new Blob([JSON.stringify(data,null,2)],{type:"application/json"});const a=document.createElement("a");a.href=URL.createObjectURL(blob);a.download="my-life-hq-backup.json";a.click();URL.revokeObjectURL(a.href)});$("#clearBtn").addEventListener("click",()=>{if(confirm(taskCloud.url?"Clear local goals and notes? Synced tasks will be kept.":"Delete all goals, tasks, and notes saved in this browser? This cannot be undone unless you exported a backup.")){clearLocalAppData();$("#notesArea").value="";render();$("#settingsDialog").close()}});
+$("#settingsBtn").addEventListener("click",()=>$("#settingsDialog").showModal());$("#exportBtn").addEventListener("click",()=>{const blob=new Blob([JSON.stringify(data,null,2)],{type:"application/json"});const a=document.createElement("a");a.href=URL.createObjectURL(blob);a.download="my-life-hq-backup.json";a.click();URL.revokeObjectURL(a.href)});$("#clearBtn").addEventListener("click",()=>{if(confirm(taskCloud.url?"Clear local notes? Synced tasks, goals and vision cards will be kept.":"Delete all goals, tasks, vision cards and notes saved in this browser? This cannot be undone unless you exported a backup.")){clearLocalAppData();$("#notesArea").value="";render();$("#settingsDialog").close()}});
 function setCalendarStatus(message,connected=false){$("#calendarStatus").textContent=message;$("#homeCalendarStatus").textContent=connected?"Google Calendar connected.":"Connect your calendar to see upcoming events.";$("#calendarBadge").textContent=connected?"CONNECTED":"NOT CONNECTED";$("#connectCalendarBtn").hidden=connected;$("#disconnectCalendarBtn").hidden=!connected;$("#addCalendarEventBtn").disabled=!connected}
 function googleErrorText(err){const e=err?.result?.error||err?.error||err?.body||err;const message=e?.message||e?.error_description||err?.message||"Unknown Google Calendar error";const code=e?.code||err?.status||err?.statusCode||"";return `${code?`Google error ${code}: `:""}${String(message).slice(0,180)}`}
 function loadGoogleLibraries(){return new Promise((resolve,reject)=>{let tries=0;const timer=setInterval(()=>{if(window.gapi&&window.google?.accounts?.oauth2){clearInterval(timer);window.gapi.load('client',async()=>{try{await window.gapi.client.init({discoveryDocs:['https://www.googleapis.com/discovery/v1/apis/calendar/v3/rest']});gapiReady=true;tokenClient=window.google.accounts.oauth2.initTokenClient({client_id:CLIENT_ID,scope:SCOPES,error_callback:()=>setCalendarStatus("Google authorization was closed.",!!accessToken),callback:async response=>{if(response.error){setCalendarStatus("Google sign-in was not completed. Please try again.",!!accessToken);return}
@@ -929,7 +929,7 @@ function openTaskEditor(task=null,prefill={}){
  if(taskEditorUploading)return;taskEditorId=task?.id||null;
  $("#taskEditorTitle").textContent=task?"Edit task":"New task";
  $("#taskEditTitle").value=task?.title||prefill.title||"";$("#taskEditDate").value=task?.date||prefill.date||"";$("#taskEditTime").value=task?.time||"";
- $("#taskUrgency").value=String(task?.urgency||0);$("#taskTags").value=(task?.tags||[]).join(", ");$("#taskListName").value=task?.list||"";$("#taskProject").value=task?.project||"";$("#taskGoal").value=task?.goal||"";
+ $("#taskUrgency").value=String(task?.urgency||0);$("#taskTags").value=(task?.tags||[]).join(", ");$("#taskListName").value=task?.list||"";$("#taskProject").value=task?.project||"";$("#taskGoal").value=task?.goal||prefill.goal||"";$("#taskGoalLink").innerHTML='<option value="">None</option>'+visionOptions(data.goals,task?.goalId||linkedGoal(task||{})?.id||prefill.goalId||"");$("#taskGoalLink").value=task?.goalId||linkedGoal(task||{})?.id||prefill.goalId||"";
  $("#taskNotes").value=task?.notes||"";$("#taskReminderMode").value=task?.reminderMode||"default";$("#taskReminderMinutes").value=String(task?.reminderMinutes??0);
  $("#taskRepeat").value=task?.repeat||"none";$("#taskRepeatEvery").value=String(task?.repeatEvery||1);
  taskEditorPhotos=(task?.photos||[]).map(a=>({...a}));taskEditorSubtasks=(task?.subtasks||[]).map(t=>({...t}));$("#taskPhotoInput").value="";$("#taskPhotoStatus").textContent="";$("#taskSubtaskInput").value="";
@@ -957,7 +957,7 @@ function saveRichTask(schedule=false){
  const repeatEvery=Number($("#taskRepeatEvery").value),reminderMinutes=Number($("#taskReminderMinutes").value);
  if(repeat!=="none"&&(!date||!Number.isInteger(repeatEvery)||repeatEvery<1||repeatEvery>365)){alert("Choose a due date and repeat interval from 1 to 365.");return}
  if(reminderMode==="custom"&&(!date||!time||!Number.isInteger(reminderMinutes)||reminderMinutes<0||reminderMinutes>40320)){alert("Choose a due date/time and reminder minutes from 0 to 40320.");return}
- const t={...(existing||{}),id:existing?.id||crypto.randomUUID(),title,date,time,done:!!existing?.done,createdAt:existing?.createdAt||Date.now(),urgency:Number($("#taskUrgency").value)||0,tags:[...new Set($("#taskTags").value.split(",").map(x=>x.trim().slice(0,40)).filter(Boolean))].slice(0,8),list:$("#taskListName").value.trim().slice(0,60),project:$("#taskProject").value.trim().slice(0,80),goal:$("#taskGoal").value.trim().slice(0,80),notes:$("#taskNotes").value.trim().slice(0,2000),repeat,repeatEvery:repeat==="none"?1:repeatEvery,repeatAnchor:existing?.date===date&&existing?.repeatAnchor||Number(date.slice(-2))||1,reminderMode,reminderMinutes:reminderMode==="custom"?reminderMinutes:0,photos:taskEditorPhotos,subtasks:taskEditorSubtasks};
+ const t={...(existing||{}),id:existing?.id||crypto.randomUUID(),title,date,time,done:!!existing?.done,createdAt:existing?.createdAt||Date.now(),urgency:Number($("#taskUrgency").value)||0,tags:[...new Set($("#taskTags").value.split(",").map(x=>x.trim().slice(0,40)).filter(Boolean))].slice(0,8),list:$("#taskListName").value.trim().slice(0,60),project:$("#taskProject").value.trim().slice(0,80),goal:$("#taskGoal").value.trim().slice(0,80),goalId:$("#taskGoalLink").value||"",notes:$("#taskNotes").value.trim().slice(0,2000),repeat,repeatEvery:repeat==="none"?1:repeatEvery,repeatAnchor:existing?.date===date&&existing?.repeatAnchor||Number(date.slice(-2))||1,reminderMode,reminderMinutes:reminderMode==="custom"?reminderMinutes:0,photos:taskEditorPhotos,subtasks:taskEditorSubtasks};
  t.reminderAt=taskReminderAt(t);if(reminderMode==="custom"&&t.reminderAt<=Date.now()){if(!confirm("This reminder time is in the past. Save the task anyway?"))return}
  if(new Blob([JSON.stringify(t)]).size>15000){alert("Task details are too large. Shorten notes or remove some attachments.");return}
  if(existing)data.tasks[data.tasks.findIndex(x=>x.id===existing.id)]=t;else data.tasks.unshift(t);
@@ -1083,7 +1083,7 @@ async function connectTaskCloud(){
  for(const id of taskRecords.keys())taskDirty.add(id);persistTaskRecords();persistTaskCloud();
  }catch(err){setTaskSyncStatus("Could not connect: "+err.message)}
  finally{taskCloudBusy=false;updateTaskSyncButtons()}
- if(taskCloud.enabled)await syncTaskCloud();
+ if(taskCloud.enabled){await syncTaskCloud();queueVisionSync(true)}
 }
 async function syncTaskCloud(){
  if(!taskCloud.enabled)return;if(taskCloudBusy){taskCloudAgain=true;return}
@@ -1116,8 +1116,8 @@ function disconnectTaskCloud(){
 }
 function clearLocalAppData(){
  // Clearing the device's notes/goals does not delete private cloud tasks. Individual task deletion syncs normally.
- if(taskCloud.url){data.goals=[];data.notes="";localStorage.setItem(KEY,JSON.stringify(data));notificationTaskChange();return}
- data={tasks:[],goals:[],notes:""};save();
+ if(taskCloud.url){data.notes="";localStorage.setItem(KEY,JSON.stringify(data));notificationTaskChange();return}
+ data={tasks:[],goals:[],visionBoard:[],notes:""};for(const [id,r] of visionRecords)if(!r.deleted){visionRecords.set(id,visionRecord(null,id));visionDirty.add(id)}visionPersist();save();
 }
 $("#openTaskCloud").addEventListener("click",openTaskCloud);
 $("#taskSyncBadge").addEventListener("click",openTaskCloud);
@@ -1127,6 +1127,123 @@ $("#taskCloudSyncBtn").addEventListener("click",()=>syncTaskCloud());
 $("#taskCloudDisconnectBtn").addEventListener("click",disconnectTaskCloud);
 document.addEventListener("visibilitychange",()=>{if(!document.hidden)queueTaskCloudSync(true)});
 setInterval(()=>{if(!document.hidden)queueTaskCloudSync()},60000);
+// Local-first goal and vision records. Synced through the existing private task connection.
+const VISION_RECORD_KEY="myLifeHQ.visionRecords.v1";
+const GOAL_CATEGORIES=["Career","Money","Education","Health & wellness","Travel","Lifestyle","Personal development","Relationships","Home","Experiences & hobbies"];
+let visionRecords=new Map(),visionDirty=new Set(),visionBusy=false,visionTimer=null,visionAgain=false,visionTab="goals",goalEditorId=null,goalDetailId=null,goalMilestones=[],boardEditorId=null,boardImage="",boardPhotoBusy=false;
+data.goals=Array.isArray(data.goals)?data.goals:[];data.visionBoard=Array.isArray(data.visionBoard)?data.visionBoard:[];
+try{const x=JSON.parse(localStorage.getItem(VISION_RECORD_KEY)||"{}");visionRecords=new Map((x.records||[]).map(r=>[r.id,r]));visionDirty=new Set(x.dirty||[])}catch{}
+function visionPersist(){localStorage.setItem(VISION_RECORD_KEY,JSON.stringify({records:[...visionRecords.values()],dirty:[...visionDirty]}))}
+function visionRecord(v,id=v?.id){const prev=visionRecords.get(id);return {id,rev:Math.max(Date.now(),(prev?.rev||0)+1),actor:taskActor,deleted:!v,item:v?JSON.parse(JSON.stringify(v)):null}}
+function visionNormalize(v,kind){return {...v,id:v.id||crypto.randomUUID(),kind,category:GOAL_CATEGORIES.includes(v.category)?v.category:"Personal development"}}
+function visionProject(){
+ const live=[...visionRecords.values()].filter(r=>!r.deleted&&r.item).sort((a,b)=>(b.item.createdAt||0)-(a.item.createdAt||0)||b.rev-a.rev).map(r=>JSON.parse(JSON.stringify(r.item)));
+ data.goals=live.filter(v=>v.kind==="goal");data.visionBoard=live.filter(v=>v.kind==="board");
+ localStorage.setItem(KEY,JSON.stringify(data));visionPersist();
+}
+function visionCommit(v,id=v?.id){
+ const prev=visionRecords.get(id),wasDirty=visionDirty.has(id);visionRecords.set(id,visionRecord(v,id));visionDirty.add(id);
+ try{visionProject()}catch(e){if(prev)visionRecords.set(id,prev);else visionRecords.delete(id);if(!wasDirty)visionDirty.delete(id);try{visionProject()}catch{}throw Error("Device storage is full. Remove some images before saving.")}
+ queueVisionSync(true);render();if(goalDetailId&&$("#goalDetailsDialog").open)renderGoalDetails();
+}
+function visionMerge(r){
+ if(!r||typeof r.id!=="string"||!Number.isSafeInteger(r.rev)||typeof r.actor!=="string"||typeof r.deleted!=="boolean"||(!r.deleted&&(!r.item||r.item.id!==r.id||!["goal","board"].includes(r.item.kind))))return false;
+ if(taskVersionCompare(r,visionRecords.get(r.id))>0){visionRecords.set(r.id,r);visionDirty.delete(r.id);return true}return false;
+}
+function visionStatus(s){$("#visionSyncStatus").textContent=s;$("#visionSyncBtn").disabled=visionBusy||!taskCloud.enabled}
+async function syncVisionCloud(){
+ if(!taskCloud.enabled){visionStatus("Stored on this device · connect task sync to sync goals");return}
+ if(visionBusy){visionAgain=true;return}visionBusy=true;visionStatus("Syncing goals & vision…");
+ try{
+ const config={...taskCloud},dirty=[...visionDirty].map(id=>visionRecords.get(id)).filter(Boolean);
+ for(let i=0;i<dirty.length;i+=3){const batch=dirty.slice(i,i+3);await pushApi("/vision/push",{records:batch},config);for(const r of batch)if(taskVersionCompare(visionRecords.get(r.id),r)===0)visionDirty.delete(r.id);visionPersist()}
+ let after="",pages=0;const known=[...visionRecords.values()].slice(0,1000).map(({id,rev,actor})=>({id,rev,actor}));do{const r=await pushApi("/vision/pull",{after,known},config);if(!Array.isArray(r.records))throw Error("Invalid vision response");let changed=false;for(const item of r.records)if(visionMerge(item))changed=true;if(changed)visionProject();if(r.next&&r.next===after)throw Error("Vision sync cursor did not advance");after=r.next||"";if(++pages>100)throw Error("Vision sync record limit reached")}while(after);
+ render();if(goalDetailId&&$("#goalDetailsDialog").open)renderGoalDetails();visionStatus("Synced "+new Date().toLocaleTimeString([], {hour:"numeric",minute:"2-digit"}));
+ }catch(e){visionStatus("Sync paused · local changes kept: "+e.message)}
+ finally{visionBusy=false;$("#visionSyncBtn").disabled=!taskCloud.enabled;if(visionAgain){visionAgain=false;queueVisionSync(true)}}
+}
+function queueVisionSync(force=false){if(!taskCloud.enabled)return;if(visionBusy){visionAgain=true;return}if(visionTimer){if(!force)return;clearTimeout(visionTimer)}visionTimer=setTimeout(()=>{visionTimer=null;syncVisionCloud()},force?500:1000)}
+function linkedGoal(task){if(task.goalId)return data.goals.find(g=>g.id===task.goalId)||null;const candidates=data.goals.filter(g=>g.title===task.goal);return candidates.length===1?candidates[0]:null}
+function goalTasks(g){return data.tasks.filter(t=>linkedGoal(t)?.id===g.id)}
+function goalProgress(g){if(g.status==="completed")return 100;if(g.progressMode==="manual")return Math.max(0,Math.min(100,Number(g.manualProgress)||0));const items=[...goalTasks(g),...(g.milestones||[])];return items.length?Math.round(items.filter(x=>x.done).length/items.length*100):0}
+function goalStatus(g){return g.status||"active"}
+function goalPeriod(g){return ({yearly:"Yearly",quarterly:"Quarterly",monthly:"Monthly",longterm:"Long-term",unspecified:"No timeframe"})[g.period||"unspecified"]||"No timeframe"}
+function visionOptions(items,selected=""){return items.map(x=>'<option value="'+safe(x.id)+'" '+(x.id===selected?"selected":"")+'>'+safe(x.title)+'</option>').join("")}
+function validVisionImage(v){return typeof v==="string"&&v.length<=45000&&/^data:image\/jpeg;base64,[A-Za-z0-9+/=]+$/.test(v)?v:""}
+function renderVision(){
+ const cats=["All",...GOAL_CATEGORIES];$("#categoryPills").innerHTML=cats.map(c=>'<button class="pill '+(category===c?"active":"")+'" data-category="'+safe(c)+'">'+safe(c)+'</button>').join("");
+ const active=data.goals.filter(g=>goalStatus(g)==="active");$("#goalCount").textContent=active.length;$("#visionActiveCount").textContent=active.length;$("#visionDoneCount").textContent=data.goals.filter(g=>goalStatus(g)==="completed").length;$("#visionAvgProgress").textContent=(active.length?Math.round(active.reduce((s,g)=>s+goalProgress(g),0)/active.length):0)+"%";
+ const period=$("#goalPeriodFilter").value||"all",status=$("#goalStatusFilter").value||"all";
+ const goals=data.goals.filter(g=>(category==="All"||g.category===category)&&(period==="all"||(g.period||"unspecified")===period)&&(status==="all"||goalStatus(g)===status));
+ $("#goalGrid").className=goals.length?"goal-grid":"goal-grid empty-state";
+ $("#goalGrid").innerHTML=goals.length?goals.map(g=>{const p=goalProgress(g),tasks=goalTasks(g),m=g.milestones||[];return '<button type="button" class="goal-card goal-interactive" data-goal-id="'+safe(g.id)+'"><small>'+safe(g.category)+' · '+safe(goalPeriod(g))+'</small><h3>'+safe(g.title)+'</h3><p>'+safe(g.next||g.why||"")+'</p><progress class="goal-progress" max="100" value="'+p+'" aria-label="Progress"></progress><small>'+p+'% · '+safe(goalStatus(g))+' · '+tasks.filter(t=>t.done).length+'/'+tasks.length+' tasks · '+m.filter(t=>t.done).length+'/'+m.length+' milestones</small>'+(g.targetDate?'<small>Target: '+safe(dateLabel(g.targetDate))+'</small>':"")+'</button>'}).join(""):"No goals match these filters.";
+ const bc=$("#boardCategoryFilter").value||"all",board=data.visionBoard.filter(v=>bc==="all"||v.category===bc);
+ $("#visionBoardGrid").innerHTML=board.length?board.map(v=>{const img=validVisionImage(v.image),g=data.goals.find(g=>g.id===v.goalId);return '<button type="button" class="vision-board-card '+(img?"":"no-image")+'" data-board-id="'+safe(v.id)+'">'+(img?'<img src="'+img+'" alt="'+safe(v.title)+'" loading="lazy">':"")+'<div class="vision-board-text"><small>'+safe(v.category)+'</small><strong>'+safe(v.title)+'</strong>'+(v.caption?'<small>'+safe(v.caption)+'</small>':"")+(g?'<small>Goal: '+safe(g.title)+'</small>':"")+'</div></button>'}).join(""):'<p class="fine-print">Add pictures, affirmations or ideas to your vision board.</p>';
+}
+function setVisionTab(tab){visionTab=tab;$("#goalTrackerPanel").hidden=tab!=="goals";$("#visionBoardPanel").hidden=tab!=="board";$("#showGoalTracker").setAttribute("aria-pressed",String(tab==="goals"));$("#showVisionBoard").setAttribute("aria-pressed",String(tab==="board"));renderVision()}
+function openGoalEditor(g=null){
+ goalEditorId=g?.id||null;$("#goalEditorTitle").textContent=g?"Edit goal":"Add goal";$("#goalTitle").value=g?.title||"";$("#goalCategory").innerHTML=GOAL_CATEGORIES.map(c=>'<option>'+safe(c)+'</option>').join("");$("#goalCategory").value=g?.category||"Personal development";
+ for(const [id,val] of Object.entries({goalPeriod:g?.period||"unspecified",goalStartDate:g?.startDate||"",goalTargetDate:g?.targetDate||"",goalStatus:g?.status||"active",goalWhy:g?.why||"",goalNext:g?.next||"",goalProgressMode:g?.progressMode||"auto",goalManual:g?.manualProgress||0}))$("#"+id).value=String(val);
+ goalMilestones=(g?.milestones||[]).map(m=>({...m}));$("#goalMilestoneTitle").value="";$("#goalMilestoneDate").value="";$("#goalEditorStatus").textContent="";renderMilestoneEditor();$("#goalManualWrap").hidden=$("#goalProgressMode").value!=="manual";$("#goalDialog").showModal();
+}
+function renderMilestoneEditor(){$("#goalMilestoneList").innerHTML=goalMilestones.map((m,i)=>'<div class="goal-milestone-row"><input type="checkbox" data-goal-ms-check="'+i+'" '+(m.done?"checked":"")+' aria-label="Complete milestone"><span>'+safe(m.title)+(m.date?'<small>'+safe(dateLabel(m.date))+'</small>':"")+'</span><button type="button" class="text-button" data-goal-ms-remove="'+i+'">Remove</button></div>').join("")}
+function saveGoalEditor(){
+ const title=$("#goalTitle").value.trim(),startDate=$("#goalStartDate").value,targetDate=$("#goalTargetDate").value;if(!title)return;
+ if(startDate&&targetDate&&targetDate<startDate){$("#goalEditorStatus").textContent="Target date must be on or after the start date.";return}
+ const old=data.goals.find(g=>g.id===goalEditorId),g={...(old||{}),id:old?.id||crypto.randomUUID(),kind:"goal",title,category:$("#goalCategory").value,period:$("#goalPeriod").value,startDate,targetDate,status:$("#goalStatus").value,why:$("#goalWhy").value.trim(),next:$("#goalNext").value.trim(),progressMode:$("#goalProgressMode").value,manualProgress:Math.max(0,Math.min(100,Number($("#goalManual").value)||0)),milestones:goalMilestones,createdAt:old?.createdAt||Date.now()};
+ // Convert legacy name-only task links before a rename, without modifying unrelated duplicate goals.
+ if(old&&old.title!==g.title){for(const t of data.tasks)if(linkedGoal(t)?.id===old.id){t.goalId=g.id;t.goal=g.title}save()}
+ try{visionCommit(g);$("#goalDialog").close();goalDetailId=g.id;renderGoalDetails();$("#goalDetailsDialog").showModal()}catch(e){$("#goalEditorStatus").textContent=e.message}
+}
+function renderGoalDetails(){
+ const g=data.goals.find(g=>g.id===goalDetailId);if(!g){$("#goalDetailsDialog").close();return}
+ $("#goalDetailsTitle").textContent=g.title;const p=goalProgress(g),m=g.milestones||[],tasks=goalTasks(g),images=data.visionBoard.filter(v=>v.goalId===g.id);
+ $("#goalDetailsBody").innerHTML='<p class="fine-print">'+safe(g.category)+' · '+safe(goalPeriod(g))+' · '+safe(goalStatus(g))+'</p><progress class="goal-progress" max="100" value="'+p+'"></progress><p><strong>'+p+'%</strong> · '+(g.progressMode==="manual"?"Manual progress":"Tasks and milestones")+'</p>'+(g.targetDate?'<p>Target: '+safe(g.targetDate)+'</p>':"")+(g.why?'<h3>Why</h3><p>'+safe(g.why)+'</p>':"")+(g.next?'<h3>Next action</h3><p>'+safe(g.next)+'</p>':"")+'<h3>Milestones</h3>'+(m.length?m.map((m,i)=>'<label class="goal-milestone-row"><input type="checkbox" data-goal-detail-ms="'+i+'" '+(m.done?"checked":"")+'><span>'+safe(m.title)+(m.date?'<small>'+safe(m.date)+'</small>':"")+'</span></label>').join(""):'<p class="fine-print">No milestones yet.</p>')+'<h3>Linked tasks</h3>'+(tasks.length?tasks.map(t=>'<div class="goal-linked-task"><input type="checkbox" aria-label="Complete task" data-goal-task="'+safe(t.id)+'" '+(t.done?"checked":"")+'><span>'+safe(t.title)+'</span><button class="text-button" data-edit-task="'+safe(t.id)+'" type="button">Edit</button></div>').join(""):'<p class="fine-print">Add a linked task to start making progress.</p>')+(images.length?'<h3>Vision images</h3>'+images.map(v=>'<button class="secondary" type="button" data-board-id="'+safe(v.id)+'">'+(validVisionImage(v.image)?'<img class="vision-goal-img" src="'+v.image+'" alt="">':"")+' '+safe(v.title)+'</button>').join(""):"");
+}
+function showGoalDetails(id){goalDetailId=id;renderGoalDetails();$("#goalDetailsDialog").showModal()}
+function previewBoardImage(){const img=validVisionImage(boardImage);$("#visionCardPreview").innerHTML=img?'<img src="'+img+'" alt="Image preview">':"";$("#visionRemoveImage").hidden=!img}
+function openBoardEditor(v=null,goal=null){
+ boardEditorId=v?.id||null;boardImage=v?.image||"";$("#visionCardTitleHeading").textContent=v?"Edit vision card":"Add vision card";$("#visionCardTitle").value=v?.title||"";$("#visionCardCategory").innerHTML=GOAL_CATEGORIES.map(c=>'<option>'+safe(c)+'</option>').join("");$("#visionCardCategory").value=v?.category||goal?.category||"Personal development";$("#visionCardGoal").innerHTML='<option value="">None</option>'+visionOptions(data.goals,v?.goalId||goal?.id||"");$("#visionCardGoal").value=v?.goalId||goal?.id||"";$("#visionCardCaption").value=v?.caption||"";$("#visionCardPhoto").value="";$("#visionCardStatus").textContent="";$("#visionDeleteCard").hidden=!v;previewBoardImage();$("#visionCardDialog").showModal();
+}
+async function compressVisionPhoto(file){
+ if(!file||!file.type.startsWith("image/")||file.size>15*1024*1024)throw Error("Choose an image smaller than 15 MB.");
+ const url=URL.createObjectURL(file);
+ try{const img=new Image();await new Promise((resolve,reject)=>{img.onload=resolve;img.onerror=()=>reject(Error("This image cannot be read. Try a JPG or PNG."));img.src=url});
+ const canvas=document.createElement("canvas"),ctx=canvas.getContext("2d");if(!ctx)throw Error("Image compression is unavailable.");
+ for(let size=560;size>=160;size=Math.floor(size*.75)){const scale=Math.min(1,size/Math.max(img.width,img.height));canvas.width=Math.max(1,Math.round(img.width*scale));canvas.height=Math.max(1,Math.round(img.height*scale));ctx.fillStyle="#fff";ctx.fillRect(0,0,canvas.width,canvas.height);ctx.drawImage(img,0,0,canvas.width,canvas.height);for(const q of [.8,.6,.4]){const encoded=canvas.toDataURL("image/jpeg",q);if(validVisionImage(encoded))return encoded}}
+ throw Error("Image could not be compressed enough. Try a smaller photo.");
+ }finally{URL.revokeObjectURL(url)}
+}
+$("#showGoalTracker").addEventListener("click",()=>setVisionTab("goals"));$("#showVisionBoard").addEventListener("click",()=>setVisionTab("board"));
+$("#visionSyncBtn").addEventListener("click",syncVisionCloud);for(const id of ["goalPeriodFilter","goalStatusFilter","boardCategoryFilter"])$("#"+id).addEventListener("change",renderVision);
+$("#boardCategoryFilter").innerHTML='<option value="all">All categories</option>'+GOAL_CATEGORIES.map(c=>'<option>'+safe(c)+'</option>').join("");
+$("#addGoalBtn").addEventListener("click",()=>openGoalEditor());$("#closeGoalEditor").addEventListener("click",()=>$("#goalDialog").close());$("#goalForm").addEventListener("submit",e=>{e.preventDefault();saveGoalEditor()});
+$("#goalProgressMode").addEventListener("change",()=>$("#goalManualWrap").hidden=$("#goalProgressMode").value!=="manual");
+$("#goalAddMilestone").addEventListener("click",()=>{const title=$("#goalMilestoneTitle").value.trim();if(!title||goalMilestones.length>=30)return;goalMilestones.push({id:crypto.randomUUID(),title,date:$("#goalMilestoneDate").value,done:false});$("#goalMilestoneTitle").value="";$("#goalMilestoneDate").value="";renderMilestoneEditor()});
+$("#goalMilestoneList").addEventListener("click",e=>{const b=e.target.closest("[data-goal-ms-remove]");if(b){goalMilestones.splice(Number(b.dataset.goalMsRemove),1);renderMilestoneEditor()}});
+$("#goalMilestoneList").addEventListener("change",e=>{if(e.target.matches("[data-goal-ms-check]"))goalMilestones[Number(e.target.dataset.goalMsCheck)].done=e.target.checked});
+$("#goalGrid").addEventListener("click",e=>{const b=e.target.closest("[data-goal-id]");if(b)showGoalDetails(b.dataset.goalId)});
+$("#closeGoalDetails").addEventListener("click",()=>$("#goalDetailsDialog").close());
+$("#goalEditBtn").addEventListener("click",()=>{const g=data.goals.find(g=>g.id===goalDetailId);if(g){$("#goalDetailsDialog").close();openGoalEditor(g)}});
+$("#goalAddTaskBtn").addEventListener("click",()=>{const g=data.goals.find(g=>g.id===goalDetailId);if(g){$("#goalDetailsDialog").close();openTaskEditor(null,{goalId:g.id,goal:g.title})}});
+$("#goalAddImageBtn").addEventListener("click",()=>{const g=data.goals.find(g=>g.id===goalDetailId);if(g){$("#goalDetailsDialog").close();openBoardEditor(null,g)}});
+$("#goalDeleteBtn").addEventListener("click",()=>{if(confirm("Delete this goal on all synced devices? Linked tasks and vision cards are kept.")){try{visionCommit(null,goalDetailId);$("#goalDetailsDialog").close()}catch(e){alert(e.message)}}});
+$("#goalDetailsBody").addEventListener("change",e=>{const g=data.goals.find(g=>g.id===goalDetailId);if(!g)return;if(e.target.matches("[data-goal-detail-ms]")){const m=(g.milestones||[]).map(x=>({...x}));if(m[Number(e.target.dataset.goalDetailMs)]){m[Number(e.target.dataset.goalDetailMs)].done=e.target.checked;visionCommit({...g,milestones:m})}}else if(e.target.matches("[data-goal-task]")){completeRichTask(e.target.dataset.goalTask,e.target.checked);renderGoalDetails()}});
+$("#goalDetailsBody").addEventListener("click",e=>{const b=e.target.closest("[data-board-id],[data-edit-task]");if(!b)return;$("#goalDetailsDialog").close();if(b.dataset.boardId){const v=data.visionBoard.find(v=>v.id===b.dataset.boardId);if(v)openBoardEditor(v)}});
+$("#addVisionCardBtn").addEventListener("click",()=>openBoardEditor());$("#visionBoardGrid").addEventListener("click",e=>{const b=e.target.closest("[data-board-id]");const v=b&&data.visionBoard.find(v=>v.id===b.dataset.boardId);if(v)openBoardEditor(v)});
+$("#closeVisionCard").addEventListener("click",()=>{if(!boardPhotoBusy)$("#visionCardDialog").close()});$("#visionRemoveImage").addEventListener("click",()=>{boardImage="";previewBoardImage()});
+$("#visionCardPhoto").addEventListener("change",async()=>{const file=$("#visionCardPhoto").files?.[0];if(!file)return;boardPhotoBusy=true;$("#visionSaveCard").disabled=true;$("#visionCardStatus").textContent="Compressing photo…";try{boardImage=await compressVisionPhoto(file);previewBoardImage();$("#visionCardStatus").textContent="Photo ready. Save to sync."}catch(e){$("#visionCardStatus").textContent=e.message}finally{boardPhotoBusy=false;$("#visionSaveCard").disabled=false}});
+$("#visionCardForm").addEventListener("submit",e=>{e.preventDefault();if(boardPhotoBusy)return;const title=$("#visionCardTitle").value.trim(),old=data.visionBoard.find(v=>v.id===boardEditorId);if(!title)return;
+ if(boardImage&&!old?.image&&data.visionBoard.filter(v=>v.image).length>=20){$("#visionCardStatus").textContent="20 synced photos are supported. Remove an image or save a text card.";return}
+ try{visionCommit({id:old?.id||crypto.randomUUID(),kind:"board",title,category:$("#visionCardCategory").value,goalId:$("#visionCardGoal").value,caption:$("#visionCardCaption").value.trim(),image:boardImage,createdAt:old?.createdAt||Date.now()});$("#visionCardDialog").close();setVisionTab("board")}catch(e){$("#visionCardStatus").textContent=e.message}});
+$("#visionDeleteCard").addEventListener("click",()=>{if(boardEditorId&&confirm("Delete this vision card on all synced devices?")){try{visionCommit(null,boardEditorId);$("#visionCardDialog").close()}catch(e){$("#visionCardStatus").textContent=e.message}}});
+$("#taskGoalLink").addEventListener("change",()=>{const g=data.goals.find(g=>g.id===$("#taskGoalLink").value);$("#taskGoal").value=g?.title||""});
+document.addEventListener("visibilitychange",()=>{if(!document.hidden)queueVisionSync()});
+setInterval(()=>{if(!document.hidden)queueVisionSync()},180000);
+// Migrate existing goals without overwriting remote records. Do not create tombstones from a blank device.
+for(const [kind,items] of [["goal",data.goals],["board",data.visionBoard]])for(const old of items){const v=visionNormalize(old,kind);if(!visionRecords.has(v.id)){visionRecords.set(v.id,visionRecord(v));visionDirty.add(v.id)}}
+visionProject();visionStatus(taskCloud.enabled?"Cloud sync on":"Stored on this device · connect task sync to sync goals");if(taskCloud.enabled)queueVisionSync(true);
+
 // Initial migration preserves existing tasks and also recovers locally saved records after an interrupted merge.
 if(taskRecords.size){for(const t of data.tasks)if(!taskRecords.has(t.id)){taskRecords.set(t.id,makeTaskRecord(t.id,t));taskDirty.add(t.id)}projectSyncedTasks()}
 else reconcileTasks({allowDeletes:false});
@@ -1178,28 +1295,29 @@ function aiDate(v){if(typeof v!=="string"||!/^\d{4}-\d{2}-\d{2}$/.test(v))return
 function aiTime(v){return typeof v==="string"&&/^([01]\d|2[0-3]):[0-5]\d$/.test(v)}
 async function aiContext(){
  const now=new Date(),c={today:dateKey(now),time:localTime(now),timezone:Intl.DateTimeFormat().resolvedOptions().timeZone};
- if(aiPrefs.tasks){const tasks=data.tasks.slice().sort((a,b)=>Number(a.done)-Number(b.done)||taskSort(a,b));c.tasks=tasks.slice(0,45).map(t=>({id:t.id,title:aiStr(t.title,120),date:t.date,time:t.time,done:t.done,urgency:t.urgency,goal:aiStr(t.goal,80),project:aiStr(t.project,80),tags:(t.tags||[]).slice(0,5),subtasks:(t.subtasks||[]).slice(0,5).map(s=>({title:aiStr(s.title,80),done:s.done}))}));c.taskCount=tasks.length}
- if(aiPrefs.goals){c.goals=data.goals.slice(0,20).map(g=>({title:aiStr(g.title,70),category:g.category,next:aiStr(g.next,100),why:aiStr(g.why,140)}));c.goalCount=data.goals.length}
+ if(aiPrefs.tasks){const tasks=data.tasks.slice().sort((a,b)=>Number(a.done)-Number(b.done)||taskSort(a,b));c.tasks=tasks.slice(0,45).map(t=>({id:t.id,title:aiStr(t.title,120),date:t.date,time:t.time,done:t.done,urgency:t.urgency,goal:aiStr(linkedGoal(t)?.title||t.goal,80),goalId:linkedGoal(t)?.id,project:aiStr(t.project,80),tags:(t.tags||[]).slice(0,5),subtasks:(t.subtasks||[]).slice(0,5).map(s=>({title:aiStr(s.title,80),done:s.done}))}));c.taskCount=tasks.length}
+ if(aiPrefs.goals){c.goals=data.goals.slice(0,20).map(g=>({title:aiStr(g.title,70),category:g.category,next:aiStr(g.next,100),why:aiStr(g.why,140),id:g.id,period:g.period,targetDate:g.targetDate,status:goalStatus(g),progress:goalProgress(g),milestones:(g.milestones||[]).slice(0,8).map(m=>({title:aiStr(m.title,80),date:m.date,done:m.done}))}));c.goalCount=data.goals.length;c.visionBoard=data.visionBoard.slice(0,20).map(v=>({title:aiStr(v.title,100),category:v.category,caption:aiStr(v.caption,160),goalId:v.goalId}));c.visionCount=data.visionBoard.length}
  if(aiPrefs.notes)c.notes=aiStr(data.notes,1800);
  aiEventRefs.clear();
  if(aiPrefs.calendar){try{const ev=(await loadPushCalendarEvents()).sort((a,b)=>eventStart(a)-eventStart(b));const max=55;c.calendar={rangeStart:dateKey(shiftDate(now,-1)),rangeEnd:dateKey(shiftDate(now,43)),total:ev.length,complete:ev.length<=max,events:ev.slice(0,max).map((e,i)=>{const id="event-"+crypto.randomUUID().slice(0,12);aiEventRefs.set(id,e);return {id,title:aiStr(e.summary,100),start:e.start?.dateTime||e.start?.date,end:e.end?.dateTime||e.end?.date,busy:e.transparency!=="transparent",calendar:calendars.find(x=>x.id===eventCalendarId(e))?.name,checklist:eventChecklistEntries(e).slice(0,4).map(t=>({title:aiStr(t.title,75),done:t.done}))}})}}catch(e){c.calendar={available:false,message:googleErrorText(e)}}}
  // Keep payload bounded; do not silently imply a truncated schedule is complete.
- while(JSON.stringify(c).length>17000){if(c.calendar?.events?.length){const removed=c.calendar.events.pop();aiEventRefs.delete(removed.id);c.calendar.complete=false}else if(c.tasks?.length)c.tasks.pop();else if(c.goals?.length)c.goals.pop();else break}
+ while(JSON.stringify(c).length>17000){if(c.calendar?.events?.length){const removed=c.calendar.events.pop();aiEventRefs.delete(removed.id);c.calendar.complete=false}else if(c.tasks?.length)c.tasks.pop();else if(c.goals?.length)c.goals.pop();else if(c.visionBoard?.length)c.visionBoard.pop();else break}
  return c;
 }
-const AI_TYPES=["create_task","edit_task","complete_task","schedule_task","create_event","edit_event","create_goal","append_note","remember"];
+const AI_TYPES=["create_task","edit_task","complete_task","schedule_task","create_event","edit_event","create_goal","edit_goal","add_milestone","create_vision_card","append_note","remember"];
 function aiValidate(a){
  if(!a||!AI_TYPES.includes(a.type))return null;
  const p={type:a.type};
- for(const [key,max] of Object.entries({id:160,title:120,notes:1500,text:500,category:60,why:500,next:100,location:180,description:1500}))if(typeof a[key]==="string")p[key]=aiStr(a[key],max);
+ for(const [key,max] of Object.entries({id:160,title:120,notes:1500,text:500,category:60,why:500,next:100,location:180,description:1500,goalId:160,caption:650}))if(typeof a[key]==="string")p[key]=aiStr(a[key],max);
  for(const k of ["date","time","start","end"]){if(a[k]!==undefined){if(a[k]===""&&["date","time"].includes(k)){p[k]="";continue}if(!(k==="date"?aiDate(a[k]):aiTime(a[k])))return null;p[k]=a[k]}}
+ if(["yearly","quarterly","monthly","longterm","unspecified"].includes(a.period))p.period=a.period;if(["active","paused","completed"].includes(a.status))p.status=a.status;if(p.goalId&&(!aiPrefs.goals||!data.goals.some(g=>g.id===p.goalId)))return null;if(["edit_goal","add_milestone"].includes(a.type)&&(!aiPrefs.goals||!data.goals.some(g=>g.id===p.id)))return null;
  if([1,2,3].includes(a.urgency))p.urgency=a.urgency;
  if(Array.isArray(a.tags))p.tags=a.tags.map(x=>aiStr(x,40)).filter(Boolean).slice(0,8);
  if(Array.isArray(a.subtasks))p.subtasks=a.subtasks.map(x=>aiStr(x,120)).filter(Boolean).slice(0,10);
  if(a.type==="complete_task"){if(typeof a.done!=="boolean")return null;p.done=a.done}
  if(["edit_task","complete_task","schedule_task"].includes(a.type)&&(!aiPrefs.tasks||!data.tasks.some(t=>t.id===p.id)))return null;
  if(a.type==="edit_event"&&(!aiPrefs.calendar||!aiEventRefs.has(p.id)))return null;
- if(["create_task","create_event","create_goal"].includes(a.type)&&!p.title)return null;
+ if(["create_task","create_event","create_goal","create_vision_card","add_milestone"].includes(a.type)&&!p.title)return null;
  if(["remember","append_note"].includes(a.type)&&!p.text)return null;
  if(["schedule_task","create_event"].includes(a.type)&&(!p.date||!p.start||!p.end||p.end<=p.start))return null;
  if(a.type==="edit_event"&&((a.date!==undefined&&!p.date)||(p.start&&!p.end)||(!p.start&&p.end)||p.start&&p.end<=p.start))return null;
@@ -1207,9 +1325,9 @@ function aiValidate(a){
  return p;
 }
 function aiActionLabel(a){
- const t=data.tasks.find(t=>t.id===a.id),e=aiEventRefs.get(a.id);
- const labels={create_task:"Create task",edit_task:"Review task edit",complete_task:a.done?"Complete task":"Reopen task",schedule_task:"Review task calendar block",create_event:"Review new calendar event",edit_event:"Review event edit",create_goal:"Create goal",append_note:"Append to notes",remember:"Save memory"};
- return labels[a.type]+": "+(a.title||t?.title||e?.summary||a.text||"");
+ const t=data.tasks.find(t=>t.id===a.id),e=aiEventRefs.get(a.id),g=data.goals.find(g=>g.id===a.id);
+ const labels={create_task:"Create task",edit_task:"Review task edit",complete_task:a.done?"Complete task":"Reopen task",schedule_task:"Review task calendar block",create_event:"Review new calendar event",edit_event:"Review event edit",create_goal:"Create goal",edit_goal:"Update goal",add_milestone:"Add milestone to "+(g?.title||"goal"),create_vision_card:"Create vision card",append_note:"Append to notes",remember:"Save memory"};
+ return labels[a.type]+": "+(a.title||t?.title||e?.summary||g?.title||a.text||"");
 }
 function aiRenderActions(){
  $("#aiActions").innerHTML=aiPending.map((a,i)=>{const fields=Object.entries(a).filter(([k])=>!["type","id","title"].includes(k)).map(([k,v])=>k+": "+(Array.isArray(v)?v.join(", "):v)).join("\n");return '<div class="ai-action"><strong>'+safe(aiActionLabel(a))+'</strong><pre>'+safe(fields)+'</pre><div class="ai-compose-row"><button type="button" class="primary" data-ai-approve="'+i+'">'+(["create_event","edit_event","schedule_task","edit_task"].includes(a.type)?"Open editor":"Approve")+'</button><button type="button" class="secondary" data-ai-reject="'+i+'">Dismiss</button></div></div>'}).join("");
@@ -1221,8 +1339,11 @@ async function aiApply(a){
  switch(a.type){
  case "remember":await aiRemember(a.text);return "Memory saved.";
  case "append_note":data.notes=(data.notes||"")+(data.notes?"\n\n":"")+a.text;$("#notesArea").value=data.notes;save();return "Note appended on this device.";
- case "create_goal":{const cats=["Career","Money","Education","Health & wellness","Travel","Lifestyle","Personal development","Relationships","Home","Experiences & hobbies"];data.goals.push({id:crypto.randomUUID(),title:a.title.slice(0,70),category:cats.includes(a.category)?a.category:"Personal development",why:a.why||"",next:a.next||""});save();render();return "Goal created on this device."}
- case "create_task":data.tasks.unshift({id:crypto.randomUUID(),title:a.title,date:a.date||"",time:a.time||"",done:false,createdAt:Date.now(),urgency:a.urgency||0,tags:a.tags||[],notes:a.notes||"",subtasks:(a.subtasks||[]).map(title=>({title,done:false})),repeat:"none",repeatEvery:1,reminderMode:"default",photos:[]});save();render();return "Task created.";
+ case "create_goal":{const cats=["Career","Money","Education","Health & wellness","Travel","Lifestyle","Personal development","Relationships","Home","Experiences & hobbies"];visionCommit({id:crypto.randomUUID(),kind:"goal",title:a.title.slice(0,70),category:cats.includes(a.category)?a.category:"Personal development",why:a.why||"",next:a.next||"",targetDate:a.date||"",status:"active",progressMode:"auto",period:a.period||"unspecified",milestones:[],createdAt:Date.now()});return "Goal created. It will sync when connected."}
+ case "edit_goal":{const g=data.goals.find(g=>g.id===a.id);if(!g)throw Error("Goal no longer exists.");const patch={...g};if(a.title)patch.title=a.title.slice(0,100);if(a.date!==undefined)patch.targetDate=a.date;if(patch.startDate&&patch.targetDate&&patch.targetDate<patch.startDate)throw Error("Target date precedes goal start.");if(a.next!==undefined)patch.next=a.next;if(a.status)patch.status=a.status;if(a.period)patch.period=a.period;if(a.title&&a.title!==g.title){for(const t of data.tasks)if(linkedGoal(t)?.id===g.id){t.goalId=g.id;t.goal=patch.title}save()}visionCommit(patch);return "Goal updated."}
+ case "add_milestone":{const g=data.goals.find(g=>g.id===a.id);if(!g)throw Error("Goal no longer exists.");if((g.milestones||[]).length>=30)throw Error("Milestone limit reached.");visionCommit({...g,milestones:[...(g.milestones||[]),{id:crypto.randomUUID(),title:a.title,date:a.date||"",done:false}]});return "Milestone added."}
+ case "create_vision_card":visionCommit({id:crypto.randomUUID(),kind:"board",title:a.title.slice(0,100),category:GOAL_CATEGORIES.includes(a.category)?a.category:"Personal development",caption:a.caption||"",goalId:a.goalId||"",image:"",createdAt:Date.now()});return "Vision card created. You can add a photo in Vision.";
+ case "create_task":data.tasks.unshift({id:crypto.randomUUID(),title:a.title,goalId:a.goalId||"",goal:data.goals.find(g=>g.id===a.goalId)?.title||"",date:a.date||"",time:a.time||"",done:false,createdAt:Date.now(),urgency:a.urgency||0,tags:a.tags||[],notes:a.notes||"",subtasks:(a.subtasks||[]).map(title=>({title,done:false})),repeat:"none",repeatEvery:1,reminderMode:"default",photos:[]});save();render();return "Task created.";
  case "complete_task":completeRichTask(a.id,a.done);return a.done?"Task completed.":"Task reopened.";
  case "edit_task":$("#aiDialog").close();openTaskEditor(t);for(const [k,sel] of Object.entries({title:"#taskEditTitle",date:"#taskEditDate",time:"#taskEditTime",urgency:"#taskUrgency",notes:"#taskNotes"}))if(a[k]!==undefined)$(sel).value=String(a[k]);updateTaskEditorFields();return "Task editor opened. Save to apply changes.";
  case "schedule_task":if(!accessToken)throw Error("Connect Calendar first.");$("#aiDialog").close();scheduleTaskOnCalendar(t);break;
